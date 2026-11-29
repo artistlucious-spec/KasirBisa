@@ -1215,9 +1215,24 @@ async function getHelipodModel(env) {
     throw new Error(`Helipod gagal memuat daftar model (HTTP ${response.status}): ${message}`);
   }
 
-  const models = Array.isArray(catalog.data)
-    ? catalog.data.filter((item) => typeof item?.id === "string" && item.id.trim())
-    : [];
+  const modelList = [
+    Array.isArray(catalog) ? catalog : null,
+    catalog?.data,
+    catalog?.models,
+    catalog?.items,
+    catalog?.result,
+    catalog?.data?.models,
+    catalog?.result?.data,
+    catalog?.result?.models,
+  ].find(Array.isArray) || [];
+  const models = modelList.map((item) => {
+    if (typeof item === "string" && item.trim()) return { id: item.trim() };
+    if (!item || typeof item !== "object") return null;
+    const id = item.id || item.model || item.model_id || item.name;
+    return typeof id === "string" && id.trim()
+      ? { id: id.trim(), display_name: item.display_name || item.displayName || item.title || "" }
+      : null;
+  }).filter(Boolean);
   const model = models.find((item) => {
     const name = `${item.id} ${item.display_name || ""} ${item.name || ""}`;
     return /gemini/i.test(name) && /flash/i.test(name);
