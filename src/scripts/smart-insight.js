@@ -221,13 +221,19 @@ function renderInsightResult(data, restoredAt = null) {
     keyArea.hidden = false;
     const detail = document.getElementById("insight-setup-detail"); if (detail) detail.textContent = data.setup || "Pengelola dapat mengaktifkan layanan AI.";
     setNotice("Rekomendasi berbasis data aktif. AI tambahan belum diaktifkan oleh pengelola.", "success");
-  } else if (data.cache_hit) setNotice("Saran AI dari analisis 10 menit terakhir digunakan kembali.", "success");
+  } else if (data.daily_suggestion_reused) setNotice("Saran AI periode ini digunakan kembali. Saran baru tersedia setelah pukul 16.00 WIB; data penjualan dan stok tetap diperbarui.", "success");
+  else if (data.daily_suggestion_generated) setNotice("Saran AI hari ini sudah dibuat. Saran baru tersedia setelah pukul 16.00 WIB.", "success");
+  else if (data.daily_suggestion_processing) setNotice(data.detail || "Saran AI sedang disiapkan.", "success");
+  else if (data.daily_suggestion_unavailable) setNotice(data.detail || "Saran AI berikutnya tersedia setelah pukul 16.00 WIB.", "error");
   else if (data.recommendations_source === "worker") setNotice(data.detail || "AI tidak tersedia; saran cadangan berbasis data sistem ditampilkan.", "error");
   else if (data.success) setNotice("Saran AI berhasil dibuat berdasarkan temuan dan data usaha.", "success");
   else setNotice(data.detail || "Saran cadangan berbasis data sistem ditampilkan.", "error");
   if (restoredAt) {
     const timestamp = new Date(restoredAt).toLocaleString("id-ID", { dateStyle: "medium", timeStyle: "short" });
-    setNotice(`Menampilkan hasil terakhir (${timestamp}); data belum diperbarui. Tekan “Analisis sekarang” untuk memperbarui.`, "success");
+    const resetMessage = data.daily_suggestion_generated || data.daily_suggestion_reused
+      ? " Saran AI baru tersedia setelah pukul 16.00 WIB."
+      : " Tekan “Analisis sekarang” untuk memperbarui.";
+    setNotice(`Menampilkan hasil terakhir (${timestamp}); data belum diperbarui.${resetMessage}`, "success");
   }
 }
 async function restoreLastInsight() {

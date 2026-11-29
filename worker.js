@@ -1738,9 +1738,73 @@ function buildInsightSummary(facts, focus) {
   return `${salesPrefix} ${facts.tren_penjualan.keterangan}`;
 }
 
-const SMART_INSIGHT_CACHE_TTL_SECONDS = 600;
 const SMART_INSIGHT_MAX_PROMPT_CHARS = 6000;
 const SMART_INSIGHT_MAX_OUTPUT_TOKENS = 1600;
+const SMART_INSIGHT_RESET_OFFSET_MS = 9 * 60 * 60 * 1000;
+
+function currentSmartInsightCycleKey() {
+  return new Date(Date.now() - SMART_INSIGHT_RESET_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+async function getSmartInsightDailySuggestion(env, businessId, cycleKey) {
+  return env.DB.prepare(`
+    SELECT status, claim_token, action, reason
+    FROM smart_insight_daily_suggestions
+    WHERE business_id = ? AND cycle_key = ?
+  `).bind(businessId, cycleKey).first();
+}
+
+async function claimSmartInsightDailySuggestion(env, businessId, cycleKey) {
+  const claimToken = crypto.randomUUID();
+  await env.DB.prepare(`
+    INSERT OR IGNORE INTO smart_insight_daily_suggestions
+      (business_id, cycle_key, status, claim_token, updated_at)
+    VALUES (?, ?, 'generating', ?, CURRENT_TIMESTAMP)
+  `).bind(businessId, cycleKey, claimToken).run();
+  const row = await getSmartInsightDailySuggestion(env, businessId, cycleKey);
+  return { row, claimToken: row?.claim_token === claimToken ? claimToken : null };
+}
+
+async function completeSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken, action, reason) {
+  await env.DB.prepare(`
+    UPDATE smart_insight_daily_suggestions
+    SET status = 'ready', claim_token = NULL, action = ?, reason = ?, updated_at = CURRENT_TIMESTAMP
+    WHERE business_id = ? AND cycle_key = ? AND claim_token = ?
+  `).bind(action, reason, businessId, cycleKey, claimToken).run();
+  const row = await getSmartInsightDailySuggestion(env, businessId, cycleKey);
+  if (row?.status !== "ready") throw new Error("Saran harian AI tidak berhasil disimpan.");
+  return row;
+}
+
+async function failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken) {
+  await env.DB.prepare(`
+    UPDATE smart_insight_daily_suggestions
+    SET status = 'failed', claim_token = NULL, updated_at = CURRENT_TIMESTAMP
+    WHERE business_id = ? AND cycle_key = ? AND claim_token = ?
+  `).bind(businessId, cycleKey, claimToken).run();
+}
+
+function smartInsightDailySuggestionResponse(facts, recommendations, fallback, focus, suggestion, reused) {
+  const aiRecommendations = recommendations.slice(0, 1).map((item) => ({
+    ...item,
+    action: suggestion.action,
+    reason: suggestion.reason || "",
+  }));
+  return json({
+    success: true,
+    facts,
+    recommendations: aiRecommendations,
+    recommendations_source: "ai",
+    insight: {
+      ...fallback,
+      saran_penjualan: aiRecommendations[0]?.action || fallback.saran_penjualan,
+    },
+    focus,
+    source: reused ? "Saran AI harian tersimpan" : "Helipod",
+    daily_suggestion_generated: !reused,
+    daily_suggestion_reused: reused,
+  });
+}
 
 function clipInsightText(value, maxLength) {
   return String(value ?? "").slice(0, maxLength);
@@ -1783,13 +1847,6 @@ function buildCompactInsightContext(facts, recommendations) {
       action: clipInsightText(item.action, 140),
     })),
   };
-}
-
-async function createSmartInsightCacheKey(request, businessId, focus, model, prompt) {
-  const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${model}\n${prompt}`));
-  const fingerprint = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  const origin = new URL(request.url).origin;
-  return new Request(`${origin}/__smart-insight-cache/${encodeURIComponent(businessId)}/${focus}/${fingerprint}`);
 }
 
 async function smartInsightApi(request, env, businessId) {
@@ -1930,6 +1987,28 @@ async function smartInsightApi(request, env, businessId) {
     ],
   };
 
+  const cycleKey = currentSmartInsightCycleKey();
+  const dailySuggestion = await getSmartInsightDailySuggestion(env, businessId, cycleKey);
+  if (dailySuggestion?.status === "ready") {
+    return smartInsightDailySuggestionResponse(facts, recommendations, fallback, focus, dailySuggestion, true);
+  }
+  if (dailySuggestion?.status === "generating" || dailySuggestion?.status === "failed") {
+    const isGenerating = dailySuggestion.status === "generating";
+    return json({
+      success: false,
+      detail: isGenerating
+        ? "Saran AI sedang disiapkan. Data penjualan dan stok tetap diperbarui."
+        : "Saran AI untuk periode ini gagal dibuat. Saran berikutnya tersedia setelah pukul 16.00 WIB.",
+      facts,
+      recommendations,
+      recommendations_source: "worker",
+      insight: fallback,
+      focus,
+      daily_suggestion_processing: isGenerating,
+      daily_suggestion_unavailable: !isGenerating,
+    });
+  }
+
   if (!env.HELIPOD_API_KEY) {
     return json({ success: false, needs_key: true, message: "Analisis berbasis data tetap tersedia tanpa AI.", setup: "Pengelola dapat mengaktifkan AI melalui secret HELIPOD_API_KEY.", facts, recommendations, insight: fallback, focus });
   }
@@ -1957,47 +2036,29 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
     });
   }
 
-  const cache = globalThis.caches?.default;
-  let cacheKey;
-  if (cache) {
-    try {
-      cacheKey = await createSmartInsightCacheKey(request, businessId, focus, model, prompt);
-      const cachedResponse = await cache.match(cacheKey);
-      if (cachedResponse) {
-        const cachedInsight = await cachedResponse.json();
-        const candidates = recommendations.slice(0, 1);
-        if (typeof cachedInsight.ringkasan === "string"
-          && Array.isArray(cachedInsight.recommendations)
-          && cachedInsight.recommendations.length === candidates.length
-          && cachedInsight.recommendations.every((item) => typeof item?.action === "string" && typeof item?.reason === "string")) {
-          const aiRecommendations = candidates.map((item, index) => ({
-            ...item,
-            action: cachedInsight.recommendations[index].action,
-            reason: cachedInsight.recommendations[index].reason,
-          }));
-          return json({
-            success: true,
-            facts,
-            recommendations: aiRecommendations,
-            recommendations_source: "ai",
-            insight: {
-              ...fallback,
-              ringkasan: cachedInsight.ringkasan,
-              saran_penjualan: aiRecommendations[0]?.action || fallback.saran_penjualan,
-            },
-            focus,
-            source: "Helipod + cache",
-            cache_hit: true,
-          });
-        }
-      }
-    } catch (error) {
-      console.error("[SMART_INSIGHT_CACHE READ ERROR]", { businessId, message: error?.message || String(error) });
-      cacheKey = undefined;
-    }
-  }
-
+  let claimToken = null;
   try {
+    const claim = await claimSmartInsightDailySuggestion(env, businessId, cycleKey);
+    if (!claim.claimToken) {
+      if (claim.row?.status === "ready") {
+        return smartInsightDailySuggestionResponse(facts, recommendations, fallback, focus, claim.row, true);
+      }
+      const isGenerating = claim.row?.status === "generating";
+      return json({
+        success: false,
+        detail: isGenerating
+          ? "Saran AI sedang disiapkan. Data penjualan dan stok tetap diperbarui."
+          : "Saran AI untuk periode ini gagal dibuat. Saran berikutnya tersedia setelah pukul 16.00 WIB.",
+        facts,
+        recommendations,
+        recommendations_source: "worker",
+        insight: fallback,
+        focus,
+        daily_suggestion_processing: isGenerating,
+        daily_suggestion_unavailable: !isGenerating,
+      });
+    }
+    claimToken = claim.claimToken;
     const response = await fetch("https://ai.helipod.io/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -2018,6 +2079,8 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
       const providerMessage = extractAiError(providerResponse, rawResponse, response.status)
         .replaceAll(env.HELIPOD_API_KEY, "[redacted]");
       console.error("[HELIPOD INSIGHT ERROR]", { status: response.status, model, message: providerMessage });
+      await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
+      claimToken = null;
       return json({
         success: false,
         error: "Layanan AI belum dapat digunakan",
@@ -2026,7 +2089,8 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
         recommendations,
         recommendations_source: "worker",
         insight: fallback,
-        focus
+        focus,
+        daily_suggestion_unavailable: true,
       }, response.status === 429 || response.status >= 500 ? 503 : 502);
     }
     const messageContent = providerResponse.choices?.[0]?.message?.content;
@@ -2064,6 +2128,8 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
         finishReason: providerResponse.choices?.[0]?.finish_reason || "unknown",
         outputChars: responseText.length,
       });
+      await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
+      claimToken = null;
       return json({
         success: false,
         error: "AI belum memberikan saran yang bisa digunakan.",
@@ -2073,6 +2139,7 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
         recommendations_source: "worker",
         insight: fallback,
         focus,
+        daily_suggestion_unavailable: true,
       });
     }
     const aiRecommendations = [{
@@ -2084,28 +2151,19 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
           ? clipInsightText(generatedItem.alasan.trim(), 100)
           : responseText.match(/(?:^|\n)\s*\*{0,2}\s*alasan\s*\*{0,2}\s*:\s*([^\n]+)/i)?.[1]?.trim() || "",
     }];
+    await completeSmartInsightDailySuggestion(
+      env,
+      businessId,
+      cycleKey,
+      claimToken,
+      aiRecommendations[0].action,
+      aiRecommendations[0].reason
+    );
+    claimToken = null;
     const safeInsight = {
       ...fallback,
       saran_penjualan: aiRecommendations[0]?.action || fallback.saran_penjualan,
     };
-    if (cache && cacheKey) {
-      try {
-        await cache.put(cacheKey, new Response(JSON.stringify({
-          ringkasan: safeInsight.ringkasan,
-          recommendations: aiRecommendations.map((item) => ({
-            action: item.action,
-            reason: item.reason,
-          })),
-        }), {
-          headers: {
-            "Content-Type": "application/json",
-            "Cache-Control": `public, max-age=${SMART_INSIGHT_CACHE_TTL_SECONDS}`,
-          },
-        }));
-      } catch (error) {
-        console.error("[SMART_INSIGHT_CACHE WRITE ERROR]", { businessId, message: error?.message || String(error) });
-      }
-    }
     return json({
       success: true,
       facts,
@@ -2113,11 +2171,13 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
       recommendations_source: "ai",
       insight: safeInsight,
       focus,
-      source: "Helipod + analisis data",
+      source: "Helipod",
+      daily_suggestion_generated: true,
     });
   } catch (error) {
+    if (claimToken) await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
     console.error("[HELIPOD INSIGHT NETWORK ERROR]", { model, message: error?.message || String(error) });
-    return json({ success: false, error: "Layanan AI tidak dapat dijangkau", detail: `${error?.message || "Koneksi ke Helipod gagal."} Saran cadangan berdasarkan data sistem ditampilkan.`, facts, recommendations, recommendations_source: "worker", insight: fallback, focus }, 503);
+    return json({ success: false, error: "Layanan AI tidak dapat dijangkau", detail: `${error?.message || "Koneksi ke Helipod gagal."} Saran cadangan berdasarkan data sistem ditampilkan. Saran AI berikutnya tersedia setelah pukul 16.00 WIB.`, facts, recommendations, recommendations_source: "worker", insight: fallback, focus, daily_suggestion_unavailable: true }, 503);
   }
 }
 

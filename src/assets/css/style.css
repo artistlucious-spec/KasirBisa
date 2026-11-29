@@ -1293,7 +1293,6 @@ dialog::backdrop { background:rgba(15,35,60,.48); backdrop-filter:blur(3px); }
 .alert-card-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px;align-items:center}.alert-card-actions .primary-button,.alert-card-actions .secondary-button{width:auto;min-height:36px;margin:0;padding:8px 12px;font-size:11px}.alert-refresh{width:auto;max-width:180px;margin:0}
 @media(max-width:640px){.alert-summary{gap:7px}.alert-summary>div{padding:12px}.alert-summary span{font-size:10px}.alert-summary strong{font-size:20px}.alert-card{padding:14px}.alert-card-actions{display:grid;grid-template-columns:1fr 1fr}.alert-card-actions>*{width:100%!important;text-align:center}.page-intro{align-items:flex-start}}
 .insight-quick-links{display:flex;flex-wrap:wrap;gap:10px;margin:12px 0 18px}.insight-quick-links a{display:inline-flex;align-items:center;min-height:38px;padding:9px 13px;border:1px solid var(--line);border-radius:9px;background:#fff;font-size:12px;font-weight:650}
-
 .admin-main { max-width: 1180px; }
 .admin-heading { margin-bottom: 20px; }
 .admin-heading h1 { margin: 0 0 7px; font-size: clamp(24px, 3vw, 32px); }
