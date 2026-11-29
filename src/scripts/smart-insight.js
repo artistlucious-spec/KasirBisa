@@ -222,7 +222,7 @@ function renderInsightResult(data, restoredAt = null) {
     const detail = document.getElementById("insight-setup-detail"); if (detail) detail.textContent = data.setup || "Pengelola dapat mengaktifkan layanan AI.";
     setNotice("Rekomendasi berbasis data aktif. AI tambahan belum diaktifkan oleh pengelola.", "success");
   } else if (data.daily_suggestion_unlimited) setNotice("Mode admin: saran AI baru dibuat tanpa batas harian.", "success");
-  else if (data.daily_suggestion_reused) setNotice("Saran AI periode ini digunakan kembali. Saran baru tersedia setelah pukul 16.00 WIB; data penjualan dan stok tetap diperbarui.", "success");
+  else if (data.daily_suggestion_reused) setNotice("Smart Insight akan memberikan saran baru setelah pukul 16.00 WIB.", "success");
   else if (data.daily_suggestion_generated) setNotice("Saran AI hari ini sudah dibuat. Saran baru tersedia setelah pukul 16.00 WIB.", "success");
   else if (data.daily_suggestion_processing) setNotice(data.detail || "Saran AI sedang disiapkan.", "success");
   else if (data.daily_suggestion_unavailable) setNotice(data.detail || "Saran AI berikutnya tersedia setelah pukul 16.00 WIB.", "error");
