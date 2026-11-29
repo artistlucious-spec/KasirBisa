@@ -1191,12 +1191,52 @@ function parseAiJson(text) {
   }
 }
 
-function getHelipodModel(env) {
-  const configured = typeof env.HELIPOD_MODEL === "string" ? env.HELIPOD_MODEL.trim() : "";
-  if (!configured || /^(MODEL_|ISI_|GANTI_|NAMA_MODEL)/i.test(configured) || /[\s<>]/.test(configured)) {
-    return "gemini-3-flash";
+let helipodModelCache = { keyFingerprint: "", modelId: "", expiresAt: 0 };
+
+async function getHelipodModel(env) {
+  const apiKey = typeof env.HELIPOD_API_KEY === "string" ? env.HELIPOD_API_KEY.trim() : "";
+  if (!apiKey) throw new Error("HELIPOD_API_KEY belum dikonfigurasi.");
+
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(apiKey));
+  const keyFingerprint = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (helipodModelCache.keyFingerprint === keyFingerprint && helipodModelCache.expiresAt > Date.now()) {
+    return helipodModelCache.modelId;
   }
-  return configured;
+
+  const response = await fetch("https://ai.helipod.io/v1/models", {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  const rawText = await response.text();
+  let catalog = {};
+  try { catalog = rawText ? JSON.parse(rawText) : {}; } catch { catalog = {}; }
+  if (!response.ok) {
+    const message = extractAiError(catalog, rawText, response.status)
+      .replaceAll(apiKey, "[redacted]");
+    throw new Error(`Helipod gagal memuat daftar model (HTTP ${response.status}): ${message}`);
+  }
+
+  const models = Array.isArray(catalog.data)
+    ? catalog.data.filter((item) => typeof item?.id === "string" && item.id.trim())
+    : [];
+  const model = models.find((item) => {
+    const name = `${item.id} ${item.display_name || ""} ${item.name || ""}`;
+    return /deepseek/i.test(name) && /flash/i.test(name);
+  });
+  if (!model) {
+    const available = models.map((item) => item.id).join(", ");
+    throw new Error(
+      available
+        ? `API key ini tidak memiliki akses ke DeepSeek Flash. Model tersedia: ${available}`
+        : "Helipod menerima API key tetapi daftar modelnya kosong. Pastikan API key mengizinkan model DeepSeek."
+    );
+  }
+
+  helipodModelCache = {
+    keyFingerprint,
+    modelId: model.id,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  };
+  return model.id;
 }
 
 function extractAiError(data, rawText, status) {
