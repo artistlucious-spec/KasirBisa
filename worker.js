@@ -1191,13 +1191,52 @@ function parseAiJson(text) {
   }
 }
 
-function getHelipodModel(env) {
-  const configured = typeof env.HELIPOD_MODEL === "string" ? env.HELIPOD_MODEL.trim() : "";
-  // Abaikan nilai contoh/placeholder agar tidak dikirim sebagai nama model.
-  if (!configured || /^(MODEL_|ISI_|GANTI_|NAMA_MODEL)/i.test(configured) || /[\s<>]/.test(configured)) {
-    return "gemini-3-flash";
+let helipodModelCache = { keyFingerprint: "", modelId: "", expiresAt: 0 };
+
+async function getHelipodModel(env) {
+  const apiKey = typeof env.HELIPOD_API_KEY === "string" ? env.HELIPOD_API_KEY.trim() : "";
+  if (!apiKey) throw new Error("HELIPOD_API_KEY belum dikonfigurasi.");
+
+  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(apiKey));
+  const keyFingerprint = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  if (helipodModelCache.keyFingerprint === keyFingerprint && helipodModelCache.expiresAt > Date.now()) {
+    return helipodModelCache.modelId;
   }
-  return configured;
+
+  const response = await fetch("https://ai.helipod.io/v1/models", {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  const rawText = await response.text();
+  let catalog = {};
+  try { catalog = rawText ? JSON.parse(rawText) : {}; } catch { catalog = {}; }
+  if (!response.ok) {
+    const message = extractAiError(catalog, rawText, response.status)
+      .replaceAll(apiKey, "[redacted]");
+    throw new Error(`Helipod gagal memuat daftar model (HTTP ${response.status}): ${message}`);
+  }
+
+  const models = Array.isArray(catalog.data)
+    ? catalog.data.filter((item) => typeof item?.id === "string" && item.id.trim())
+    : [];
+  const model = models.find((item) => {
+    const name = `${item.id} ${item.display_name || ""} ${item.name || ""}`;
+    return /gemini/i.test(name) && /flash/i.test(name);
+  });
+  if (!model) {
+    const available = models.map((item) => item.id).join(", ");
+    throw new Error(
+      available
+        ? `API key ini tidak memiliki akses ke model Gemini Flash. Model yang tersedia: ${available}`
+        : "Helipod tidak mengembalikan model yang tersedia untuk API key ini."
+    );
+  }
+
+  helipodModelCache = {
+    keyFingerprint,
+    modelId: model.id,
+    expiresAt: Date.now() + 5 * 60 * 1000,
+  };
+  return model.id;
 }
 
 function extractAiError(data, rawText, status) {
@@ -1210,7 +1249,7 @@ function aiErrorMessage(status) {
     400: "Permintaan analisis ditolak oleh layanan AI.",
     401: "Layanan AI belum dapat diakses. Pengelola perlu memeriksa API key.",
     403: "Akses ke layanan AI ditolak. Pengelola perlu memeriksa izin API key.",
-    404: "Model AI tidak ditemukan. Pengelola perlu memeriksa konfigurasi model.",
+    404: "Model AI tidak ditemukan atau tidak tersedia untuk API key ini. Periksa akses model di Helipod.",
     429: "Batas penggunaan layanan AI tercapai. Coba lagi nanti.",
     503: "Layanan AI sedang sibuk atau mengalami gangguan sementara. Coba lagi beberapa saat.",
   };
@@ -1849,7 +1888,7 @@ function buildCompactInsightContext(facts, recommendations) {
   };
 }
 
-async function smartInsightApi(request, env, businessId) {
+async function smartInsightApi(request, env, businessId, isAdmin = false) {
   // Satu JOIN mengambil transaksi dan item sekaligus; seluruh data dibatasi pada business_id sesi.
   const body = await parseJsonBody(request) || {};
   const allowedFocus = new Set(["automatic", "sales", "stock", "best_sellers", "slow_movers", "hours"]);
@@ -1988,7 +2027,9 @@ async function smartInsightApi(request, env, businessId) {
   };
 
   const cycleKey = currentSmartInsightCycleKey();
-  const dailySuggestion = await getSmartInsightDailySuggestion(env, businessId, cycleKey);
+  const dailySuggestion = isAdmin
+    ? null
+    : await getSmartInsightDailySuggestion(env, businessId, cycleKey);
   if (dailySuggestion?.status === "ready") {
     return smartInsightDailySuggestionResponse(facts, recommendations, fallback, focus, dailySuggestion, true);
   }
@@ -2013,7 +2054,6 @@ async function smartInsightApi(request, env, businessId) {
     return json({ success: false, needs_key: true, message: "Analisis berbasis data tetap tersedia tanpa AI.", setup: "Pengelola dapat mengaktifkan AI melalui secret HELIPOD_API_KEY.", facts, recommendations, insight: fallback, focus });
   }
 
-  const model = getHelipodModel(env);
   const compactContext = buildCompactInsightContext(facts, recommendations);
   const prompt = `Anda adalah pendamping usaha mikro Indonesia. Gunakan bahasa Indonesia yang sederhana, hangat, tidak menggurui, dan langsung bisa dilakukan.
 Fokus pemilik: ${focus}. Prioritaskan rekomendasi yang relevan dengan fokus tersebut, tetapi jangan abaikan risiko stok yang mendesak.
@@ -2036,29 +2076,49 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
     });
   }
 
+  let model;
+  try {
+    model = await getHelipodModel(env);
+  } catch (error) {
+    const detail = error?.message || String(error);
+    console.error("[HELIPOD MODEL DISCOVERY ERROR]", { message: detail });
+    return json({
+      success: false,
+      error: "Model AI belum tersedia",
+      detail: `${detail} Rekomendasi berbasis data tetap ditampilkan.`,
+      facts,
+      recommendations,
+      recommendations_source: "worker",
+      insight: fallback,
+      focus,
+    }, 503);
+  }
+
   let claimToken = null;
   try {
-    const claim = await claimSmartInsightDailySuggestion(env, businessId, cycleKey);
-    if (!claim.claimToken) {
-      if (claim.row?.status === "ready") {
-        return smartInsightDailySuggestionResponse(facts, recommendations, fallback, focus, claim.row, true);
+    if (!isAdmin) {
+      const claim = await claimSmartInsightDailySuggestion(env, businessId, cycleKey);
+      if (!claim.claimToken) {
+        if (claim.row?.status === "ready") {
+          return smartInsightDailySuggestionResponse(facts, recommendations, fallback, focus, claim.row, true);
+        }
+        const isGenerating = claim.row?.status === "generating";
+        return json({
+          success: false,
+          detail: isGenerating
+            ? "Saran AI sedang disiapkan. Data penjualan dan stok tetap diperbarui."
+            : "Saran AI untuk periode ini gagal dibuat. Saran berikutnya tersedia setelah pukul 16.00 WIB.",
+          facts,
+          recommendations,
+          recommendations_source: "worker",
+          insight: fallback,
+          focus,
+          daily_suggestion_processing: isGenerating,
+          daily_suggestion_unavailable: !isGenerating,
+        });
       }
-      const isGenerating = claim.row?.status === "generating";
-      return json({
-        success: false,
-        detail: isGenerating
-          ? "Saran AI sedang disiapkan. Data penjualan dan stok tetap diperbarui."
-          : "Saran AI untuk periode ini gagal dibuat. Saran berikutnya tersedia setelah pukul 16.00 WIB.",
-        facts,
-        recommendations,
-        recommendations_source: "worker",
-        insight: fallback,
-        focus,
-        daily_suggestion_processing: isGenerating,
-        daily_suggestion_unavailable: !isGenerating,
-      });
+      claimToken = claim.claimToken;
     }
-    claimToken = claim.claimToken;
     const response = await fetch("https://ai.helipod.io/v1/chat/completions", {
       method: "POST",
       headers: {
@@ -2079,18 +2139,18 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
       const providerMessage = extractAiError(providerResponse, rawResponse, response.status)
         .replaceAll(env.HELIPOD_API_KEY, "[redacted]");
       console.error("[HELIPOD INSIGHT ERROR]", { status: response.status, model, message: providerMessage });
-      await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
+      if (claimToken) await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
       claimToken = null;
       return json({
         success: false,
         error: "Layanan AI belum dapat digunakan",
-        detail: `${aiErrorMessage(response.status)} Detail: ${providerMessage}. Rekomendasi berbasis data tetap ditampilkan.`,
+        detail: `${aiErrorMessage(response.status)} Detail: ${providerMessage}. Rekomendasi berbasis data tetap ditampilkan.${isAdmin ? " Admin dapat mencoba lagi kapan saja." : ""}`,
         facts,
         recommendations,
         recommendations_source: "worker",
         insight: fallback,
         focus,
-        daily_suggestion_unavailable: true,
+        daily_suggestion_unavailable: !isAdmin,
       }, response.status === 429 || response.status >= 500 ? 503 : 502);
     }
     const messageContent = providerResponse.choices?.[0]?.message?.content;
@@ -2128,18 +2188,18 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
         finishReason: providerResponse.choices?.[0]?.finish_reason || "unknown",
         outputChars: responseText.length,
       });
-      await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
+      if (claimToken) await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
       claimToken = null;
       return json({
         success: false,
         error: "AI belum memberikan saran yang bisa digunakan.",
-        detail: "Saran cadangan berdasarkan data sistem ditampilkan.",
+        detail: `Saran cadangan berdasarkan data sistem ditampilkan.${isAdmin ? " Admin dapat mencoba lagi kapan saja." : ""}`,
         facts,
         recommendations,
         recommendations_source: "worker",
         insight: fallback,
         focus,
-        daily_suggestion_unavailable: true,
+        daily_suggestion_unavailable: !isAdmin,
       });
     }
     const aiRecommendations = [{
@@ -2151,14 +2211,16 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
           ? clipInsightText(generatedItem.alasan.trim(), 100)
           : responseText.match(/(?:^|\n)\s*\*{0,2}\s*alasan\s*\*{0,2}\s*:\s*([^\n]+)/i)?.[1]?.trim() || "",
     }];
-    await completeSmartInsightDailySuggestion(
-      env,
-      businessId,
-      cycleKey,
-      claimToken,
-      aiRecommendations[0].action,
-      aiRecommendations[0].reason
-    );
+    if (claimToken) {
+      await completeSmartInsightDailySuggestion(
+        env,
+        businessId,
+        cycleKey,
+        claimToken,
+        aiRecommendations[0].action,
+        aiRecommendations[0].reason
+      );
+    }
     claimToken = null;
     const safeInsight = {
       ...fallback,
@@ -2172,12 +2234,13 @@ FAKTA DAN REKOMENDASI: ${JSON.stringify(compactContext)}`;
       insight: safeInsight,
       focus,
       source: "Helipod",
-      daily_suggestion_generated: true,
+      daily_suggestion_generated: !isAdmin,
+      daily_suggestion_unlimited: isAdmin,
     });
   } catch (error) {
     if (claimToken) await failSmartInsightDailySuggestion(env, businessId, cycleKey, claimToken);
     console.error("[HELIPOD INSIGHT NETWORK ERROR]", { model, message: error?.message || String(error) });
-    return json({ success: false, error: "Layanan AI tidak dapat dijangkau", detail: `${error?.message || "Koneksi ke Helipod gagal."} Saran cadangan berdasarkan data sistem ditampilkan. Saran AI berikutnya tersedia setelah pukul 16.00 WIB.`, facts, recommendations, recommendations_source: "worker", insight: fallback, focus, daily_suggestion_unavailable: true }, 503);
+    return json({ success: false, error: "Layanan AI tidak dapat dijangkau", detail: `${error?.message || "Koneksi ke Helipod gagal."} Saran cadangan berdasarkan data sistem ditampilkan.${isAdmin ? " Admin dapat mencoba lagi kapan saja." : " Saran AI berikutnya tersedia setelah pukul 16.00 WIB."}`, facts, recommendations, recommendations_source: "worker", insight: fallback, focus, daily_suggestion_unavailable: !isAdmin }, 503);
   }
 }
 
@@ -2324,7 +2387,7 @@ export default {
           return await storeAlertsApi(request, env, user.business_id, url.pathname);
         }
         if (url.pathname === "/api/smart-insight" && request.method === "POST") {
-          return await smartInsightApi(request, env, user.business_id);
+          return await smartInsightApi(request, env, user.business_id, isAdminUser(user, env));
         }
         return json({ error: "Endpoint API tidak ditemukan" }, 404);
       }
