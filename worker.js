@@ -1191,67 +1191,12 @@ function parseAiJson(text) {
   }
 }
 
-let helipodModelCache = { keyFingerprint: "", modelId: "", expiresAt: 0 };
-
-async function getHelipodModel(env) {
-  const apiKey = typeof env.HELIPOD_API_KEY === "string" ? env.HELIPOD_API_KEY.trim() : "";
-  if (!apiKey) throw new Error("HELIPOD_API_KEY belum dikonfigurasi.");
-
-  const digest = await crypto.subtle.digest("SHA-256", textEncoder.encode(apiKey));
-  const keyFingerprint = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-  if (helipodModelCache.keyFingerprint === keyFingerprint && helipodModelCache.expiresAt > Date.now()) {
-    return helipodModelCache.modelId;
+function getHelipodModel(env) {
+  const configured = typeof env.HELIPOD_MODEL === "string" ? env.HELIPOD_MODEL.trim() : "";
+  if (!configured || /^(MODEL_|ISI_|GANTI_|NAMA_MODEL)/i.test(configured) || /[\s<>]/.test(configured)) {
+    return "gemini-3-flash";
   }
-
-  const response = await fetch("https://ai.helipod.io/v1/models", {
-    headers: { Authorization: `Bearer ${apiKey}` },
-  });
-  const rawText = await response.text();
-  let catalog = {};
-  try { catalog = rawText ? JSON.parse(rawText) : {}; } catch { catalog = {}; }
-  if (!response.ok) {
-    const message = extractAiError(catalog, rawText, response.status)
-      .replaceAll(apiKey, "[redacted]");
-    throw new Error(`Helipod gagal memuat daftar model (HTTP ${response.status}): ${message}`);
-  }
-
-  const modelList = [
-    Array.isArray(catalog) ? catalog : null,
-    catalog?.data,
-    catalog?.models,
-    catalog?.items,
-    catalog?.result,
-    catalog?.data?.models,
-    catalog?.result?.data,
-    catalog?.result?.models,
-  ].find(Array.isArray) || [];
-  const models = modelList.map((item) => {
-    if (typeof item === "string" && item.trim()) return { id: item.trim() };
-    if (!item || typeof item !== "object") return null;
-    const id = item.id || item.model || item.model_id || item.name;
-    return typeof id === "string" && id.trim()
-      ? { id: id.trim(), display_name: item.display_name || item.displayName || item.title || "" }
-      : null;
-  }).filter(Boolean);
-  const model = models.find((item) => {
-    const name = `${item.id} ${item.display_name || ""} ${item.name || ""}`;
-    return /gemini/i.test(name) && /flash/i.test(name);
-  });
-  if (!model) {
-    const available = models.map((item) => item.id).join(", ");
-    throw new Error(
-      available
-        ? `API key ini tidak memiliki akses ke model Gemini Flash. Model yang tersedia: ${available}`
-        : "Helipod tidak mengembalikan model yang tersedia untuk API key ini."
-    );
-  }
-
-  helipodModelCache = {
-    keyFingerprint,
-    modelId: model.id,
-    expiresAt: Date.now() + 5 * 60 * 1000,
-  };
-  return model.id;
+  return configured;
 }
 
 function extractAiError(data, rawText, status) {
