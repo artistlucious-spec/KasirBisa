@@ -213,29 +213,66 @@ function renderBusyHours(facts) {
 
   const peakLabel = peakHours.map(formatHourRange).join(", ");
   summary.textContent = `Paling ramai pukul ${peakLabel} (${maximum} transaksi per jam dari ${total} transaksi). Zona waktu: ${timeZone}.`;
-  const fragment = document.createDocumentFragment();
-  for (let hour = 0; hour < counts.length; hour += 1) {
-    const count = counts[hour];
-    const column = document.createElement("div");
-    column.className = `insight-hour-column${count === maximum ? " peak" : ""}`;
-    column.title = `${formatHourRange(hour)}: ${count} transaksi`;
+  const width = 960;
+  const height = 300;
+  const left = 54;
+  const right = 28;
+  const top = 18;
+  const bottom = 42;
+  const plotWidth = width - left - right;
+  const plotHeight = height - top - bottom;
+  const tickStep = Math.max(1, Math.ceil(maximum / 4));
+  const axisMaximum = tickStep * 4;
+  const xForHour = (hour) => left + (plotWidth * hour) / (counts.length - 1);
+  const yForCount = (count) => top + plotHeight * (1 - count / axisMaximum);
+  const svg = createSvgElement("svg", {
+    viewBox: `0 0 ${width} ${height}`,
+    class: "insight-hours-svg",
+    role: "img",
+    "aria-label": `Grafik garis transaksi per jam selama 30 hari terakhir. Zona waktu ${timeZone}. ${counts.map((count, hour) => `${formatHourRange(hour)}: ${count}`).join("; ")} transaksi.`,
+  });
+  const title = createSvgElement("title");
+  title.textContent = "Jumlah transaksi menurut jam";
+  const description = createSvgElement("desc");
+  description.textContent = `Grafik garis menunjukkan jumlah transaksi tiap jam selama 30 hari terakhir. Jam puncak: ${peakLabel}. Zona waktu ${timeZone}.`;
+  const defs = createSvgElement("defs");
+  const marker = createSvgElement("marker", {
+    id: "insight-hours-arrow",
+    markerWidth: 14,
+    markerHeight: 14,
+    refX: 11,
+    refY: 6,
+    orient: "auto",
+    markerUnits: "userSpaceOnUse",
+  });
+  marker.append(createSvgElement("path", { d: "M 0 0 L 12 6 L 0 12 Z", class: "insight-hours-arrowhead" }));
+  defs.append(marker);
+  svg.append(title, description, defs);
 
-    const value = document.createElement("span");
-    value.className = "insight-hour-value";
-    value.textContent = String(count);
-    const track = document.createElement("div");
-    track.className = "insight-hour-track";
-    const bar = document.createElement("div");
-    bar.className = "insight-hour-bar";
-    bar.style.height = `${Math.max(count > 0 ? 2 : 0, (count / maximum) * 100)}%`;
-    track.append(bar);
-    const label = document.createElement("span");
-    label.className = "insight-hour-label";
-    label.textContent = String(hour).padStart(2, "0");
-    column.append(value, track, label);
-    fragment.append(column);
+  for (let tick = 0; tick <= 4; tick += 1) {
+    const value = axisMaximum - tick * tickStep;
+    const y = top + (plotHeight * tick) / 4;
+    svg.append(
+      createSvgElement("line", { x1: left, y1: y, x2: width - right, y2: y, class: "insight-hours-gridline" }),
+      createSvgElement("text", { x: left - 10, y: y + 4, "text-anchor": "end", class: "insight-hours-tick" })
+    );
+    svg.lastElementChild.textContent = String(value);
   }
-  chart.replaceChildren(fragment);
+  for (let hour = 0; hour < counts.length; hour += 2) {
+    const x = xForHour(hour);
+    svg.append(
+      createSvgElement("line", { x1: x, y1: top, x2: x, y2: height - bottom, class: "insight-hours-gridline vertical" }),
+      createSvgElement("text", { x, y: height - 12, "text-anchor": "middle", class: "insight-hours-tick" })
+    );
+    svg.lastElementChild.textContent = String(hour).padStart(2, "0");
+  }
+  const points = counts.map((count, hour) => `${xForHour(hour)},${yForCount(count)}`).join(" ");
+  svg.append(createSvgElement("polyline", {
+    points,
+    class: "insight-hours-line",
+    "marker-end": "url(#insight-hours-arrow)",
+  }));
+  chart.replaceChildren(svg);
   chart.setAttribute("aria-label", `Grafik transaksi per jam selama 30 hari terakhir. Zona waktu ${timeZone}. ${counts.map((count, hour) => `${formatHourRange(hour)}: ${count}`).join("; ")} transaksi.`);
 }
 function insightStorageKey(username) {

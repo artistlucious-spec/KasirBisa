@@ -1244,15 +1244,15 @@ dialog::backdrop { background:rgba(15,35,60,.48); backdrop-filter:blur(3px); }
 .insight-action{padding:11px 12px;border-radius:10px;background:var(--canvas);font-size:13px;line-height:1.55}.insight-action p{margin:4px 0 0;white-space:pre-line}.insight-recommendation>small{display:block;color:var(--muted);font-size:11px;margin-top:9px;line-height:1.5}
 .insight-hours-panel{margin:18px 0;padding:20px;border:1px solid var(--line);border-radius:16px;background:#fff;box-shadow:var(--shadow)}
 .insight-hours-panel .insight-section-heading{margin-bottom:14px}
-.insight-hours-chart{display:flex;align-items:flex-end;gap:8px;min-height:180px;padding:10px 2px 6px;overflow-x:auto;overflow-y:hidden;border-bottom:1px solid var(--line);overscroll-behavior-x:contain;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
+.insight-hours-chart{min-height:300px;padding:10px 2px 6px;overflow-x:auto;overflow-y:hidden;border-bottom:1px solid var(--line);overscroll-behavior-x:contain;scrollbar-width:thin;-webkit-overflow-scrolling:touch}
 .insight-hours-chart:focus-visible{outline:3px solid #8fc1f5;outline-offset:3px}
-.insight-hour-column{flex:0 0 34px;height:160px;display:grid;grid-template-rows:18px minmax(0,1fr) 20px;align-items:end;text-align:center}
-.insight-hour-value{font-size:10px;color:var(--muted);white-space:nowrap}
-.insight-hour-track{height:100%;display:flex;align-items:flex-end;overflow:hidden;border-radius:7px;background:#f1f5fa}
-.insight-hour-bar{width:100%;border-radius:7px 7px 2px 2px;background:linear-gradient(180deg,#62a9ed,#1769c2);transition:height .25s ease}
-.insight-hour-column.peak .insight-hour-bar{background:linear-gradient(180deg,#54bd91,#168357)}
-.insight-hour-label{align-self:end;padding-top:5px;font-size:10px;color:var(--muted)}
-@media(max-width:640px){.insight-hours-panel{padding:16px;border-radius:16px}.insight-hours-chart{min-height:165px}.insight-hour-column{height:145px}}
+.insight-hours-svg{display:block;width:960px;height:300px;max-width:none;font-family:inherit}
+.insight-hours-gridline{stroke:#cbd5e1;stroke-width:1}
+.insight-hours-gridline.vertical{stroke:#e2e8f0}
+.insight-hours-tick{fill:var(--muted);font-size:11px}
+.insight-hours-line{fill:none;stroke:#c40000;stroke-width:8;stroke-linecap:round;stroke-linejoin:round}
+.insight-hours-arrowhead{fill:#c40000}
+@media(max-width:640px){.insight-hours-panel{padding:16px;border-radius:16px}.insight-hours-chart{min-height:260px}.insight-hours-svg{height:260px}}
 @media(max-width:640px){.insight-focus-panel,.insight-recommendations-section{padding:16px;border-radius:16px}.insight-focus-options{gap:7px}.insight-focus-chip{padding:9px 11px;font-size:12px}.insight-help{padding:13px}.insight-recommendation{padding:13px}.insight-recommendation-head{display:block}.insight-priority{display:inline-block;margin-top:7px}}
 
 /* Profil usaha */
