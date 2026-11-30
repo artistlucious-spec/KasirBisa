@@ -174,6 +174,70 @@ function formatStockRiskDetail(risks) {
   const remaining = risks.length - examples.length;
   return `Perlu diperiksa: ${examples.join(" · ")}${remaining > 0 ? ` · dan ${remaining} produk lainnya` : ""}`;
 }
+function formatHourRange(hour) {
+  const start = String(hour).padStart(2, "0");
+  const end = String((hour + 1) % 24).padStart(2, "0");
+  return `${start}.00–${end}.00`;
+}
+function renderBusyHours(facts) {
+  const chart = document.getElementById("insight-hours-chart");
+  const summary = document.getElementById("insight-hours-summary");
+  const data = facts.transaksi_per_jam;
+  chart.replaceChildren();
+
+  if (!Array.isArray(data?.per_jam) || data.per_jam.length !== 24) {
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Jalankan analisis sekarang untuk menghitung transaksi per jam.";
+    chart.append(empty);
+    summary.textContent = "Data jam ramai belum tersedia.";
+    return;
+  }
+
+  const counts = Array.from({ length: 24 }, (_, hour) => {
+    const count = Number(data.per_jam.find((item) => Number(item.jam) === hour)?.transaksi || 0);
+    return Number.isFinite(count) ? Math.max(0, count) : 0;
+  });
+  const total = Number(data.jumlah_transaksi || 0);
+  const maximum = Math.max(...counts);
+  const peakHours = maximum > 0 ? counts.flatMap((count, hour) => count === maximum ? [hour] : []) : [];
+  const timeZone = String(data.zona_waktu || "Asia/Jakarta");
+  if (total === 0 || maximum === 0) {
+    summary.textContent = "Belum ada transaksi dalam 30 hari terakhir untuk menentukan jam ramai.";
+    const empty = document.createElement("p");
+    empty.className = "empty-state";
+    empty.textContent = "Grafik akan terisi setelah transaksi dicatat.";
+    chart.append(empty);
+    return;
+  }
+
+  const peakLabel = peakHours.map(formatHourRange).join(", ");
+  summary.textContent = `Paling ramai pukul ${peakLabel} (${maximum} transaksi per jam dari ${total} transaksi). Zona waktu: ${timeZone}.`;
+  const fragment = document.createDocumentFragment();
+  for (let hour = 0; hour < counts.length; hour += 1) {
+    const count = counts[hour];
+    const column = document.createElement("div");
+    column.className = `insight-hour-column${count === maximum ? " peak" : ""}`;
+    column.title = `${formatHourRange(hour)}: ${count} transaksi`;
+
+    const value = document.createElement("span");
+    value.className = "insight-hour-value";
+    value.textContent = String(count);
+    const track = document.createElement("div");
+    track.className = "insight-hour-track";
+    const bar = document.createElement("div");
+    bar.className = "insight-hour-bar";
+    bar.style.height = `${Math.max(count > 0 ? 2 : 0, (count / maximum) * 100)}%`;
+    track.append(bar);
+    const label = document.createElement("span");
+    label.className = "insight-hour-label";
+    label.textContent = String(hour).padStart(2, "0");
+    column.append(value, track, label);
+    fragment.append(column);
+  }
+  chart.replaceChildren(fragment);
+  chart.setAttribute("aria-label", `Grafik transaksi per jam selama 30 hari terakhir. Zona waktu ${timeZone}. ${counts.map((count, hour) => `${formatHourRange(hour)}: ${count}`).join("; ")} transaksi.`);
+}
 function insightStorageKey(username) {
   return `kasirbisa-smart-insight:${encodeURIComponent(username)}`;
 }
@@ -194,7 +258,6 @@ function renderInsightResult(data, restoredAt = null) {
   document.getElementById("insight-ringkasan").innerHTML = `<p>${escapeHtml(insight.ringkasan || "Belum ada ringkasan.")}</p>`;
   document.getElementById("insight-produk").textContent = insight.produk_terlaris || "Belum tersedia";
   document.getElementById("insight-stok").textContent = insight.stok_menipis || "Belum tersedia";
-  document.getElementById("insight-jam").textContent = insight.jam_ramai || "Belum tersedia";
   document.getElementById("insight-saran").textContent = insight.saran_penjualan || "Belum tersedia";
   renderRecommendations(data.recommendations || []);
   const cards = Array.isArray(insight.kartu) ? insight.kartu : [];
@@ -213,6 +276,10 @@ function renderInsightResult(data, restoredAt = null) {
   }
   const facts = data.facts || {};
   renderSalesComparison(facts);
+  renderBusyHours(facts);
+  document.getElementById("insight-jam").textContent = facts.transaksi_per_jam
+    ? document.getElementById("insight-hours-summary").textContent
+    : insight.jam_ramai || "Belum tersedia";
   document.getElementById("fact-transaksi").textContent = String(facts.jumlah_transaksi || 0);
   document.getElementById("fact-total").textContent = rupiah(facts.total_penjualan);
   document.getElementById("fact-produk").textContent = facts.produk_terlaris_7_hari?.[0]?.nama || facts.produk_terlaris?.[0]?.name || "-";
@@ -255,7 +322,8 @@ async function generateInsight() {
   button.disabled = true; button.textContent = "Menganalisis data..."; keyArea.hidden = true;
   setNotice("Membaca transaksi, pergerakan produk, dan kondisi stok...");
   try {
-    const response = await fetch("/api/smart-insight", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ focus: selectedFocus }) });
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jakarta";
+    const response = await fetch("/api/smart-insight", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ focus: selectedFocus, time_zone: timeZone }) });
     const data = await response.json().catch(() => ({}));
     if (response.status === 401) { window.location.replace("/login.html"); return; }
     if (!response.ok && !data.insight) throw new Error(data.detail || data.error || "Smart Insight tidak dapat diproses.");

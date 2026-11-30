@@ -1893,6 +1893,22 @@ async function smartInsightApi(request, env, businessId, isAdmin = false) {
   const body = await parseJsonBody(request) || {};
   const allowedFocus = new Set(["automatic", "sales", "stock", "best_sellers", "slow_movers", "hours"]);
   const focus = allowedFocus.has(body.focus) ? body.focus : "automatic";
+  const requestedTimeZone = typeof body.time_zone === "string" ? body.time_zone.slice(0, 64) : "Asia/Jakarta";
+  let hourFormatter;
+  try {
+    hourFormatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone: requestedTimeZone,
+      hour: "2-digit",
+      hourCycle: "h23",
+    });
+  } catch {
+    hourFormatter = new Intl.DateTimeFormat("en-GB", {
+      timeZone: "Asia/Jakarta",
+      hour: "2-digit",
+      hourCycle: "h23",
+    });
+  }
+  const timeZone = hourFormatter.resolvedOptions().timeZone;
   const [transactionRows, productsResult] = await Promise.all([
     env.DB.prepare(`
       SELECT t.id, t.waktu, t.subtotal, t.total, ti.product_code, ti.name AS item_name, ti.qty
@@ -1921,6 +1937,7 @@ async function smartInsightApi(request, env, businessId, isAdmin = false) {
   let count7 = 0;
   let countPrevious7 = 0;
   let count30 = 0;
+  const hourlyTransactions = Array(24).fill(0);
 
   for (const row of transactionRows.results || []) {
     let tx = txMap.get(row.id);
@@ -1933,7 +1950,11 @@ async function smartInsightApi(request, env, businessId, isAdmin = false) {
         oldestTransactionTimestamp = Math.min(oldestTransactionTimestamp, timestamp);
         if (timestamp >= current7) { total7 += tx.total; count7 += 1; }
         else if (timestamp >= previous7 && timestamp < current7) { totalPrevious7 += tx.total; countPrevious7 += 1; }
-        if (timestamp >= current30) count30 += 1;
+        if (timestamp >= current30) {
+          count30 += 1;
+          const hour = Number(hourFormatter.formatToParts(new Date(timestamp)).find((part) => part.type === "hour")?.value);
+          if (Number.isInteger(hour) && hour >= 0 && hour < hourlyTransactions.length) hourlyTransactions[hour] += 1;
+        }
       }
     }
     if (row.product_code && row.qty !== null) {
@@ -1985,6 +2006,22 @@ async function smartInsightApi(request, env, businessId, isAdmin = false) {
     const [a, b] = key.split("::");
     return { produk: [productMap.get(a)?.name || a, productMap.get(b)?.name || b], transaksi_bersama: count };
   });
+  const peakHourCount = Math.max(0, ...hourlyTransactions);
+  const peakHours = peakHourCount > 0
+    ? hourlyTransactions.flatMap((count, hour) => count === peakHourCount ? [hour] : [])
+    : [];
+  const hourlyData = {
+    periode_hari: 30,
+    zona_waktu: timeZone,
+    jumlah_transaksi: count30,
+    jumlah_puncak: peakHourCount,
+    jam_puncak: peakHours,
+    per_jam: hourlyTransactions.map((transaksi, jam) => ({ jam, transaksi })),
+  };
+  const peakLabel = peakHours.map((hour) => `${String(hour).padStart(2, "0")}.00–${String((hour + 1) % 24).padStart(2, "0")}.00`).join(", ");
+  const busyHoursSummary = count30 === 0
+    ? "Belum ada transaksi dalam 30 hari terakhir."
+    : `Jam paling ramai: ${peakLabel} (${peakHourCount} transaksi per jam dalam 30 hari terakhir).`;
   let trend = { status: "belum_cukup", keterangan: "Belum ada pembanding 7 hari sebelumnya yang memadai." };
   if (countPrevious7 > 0) {
     const delta = totalPrevious7 > 0 ? ((total7 - totalPrevious7) / totalPrevious7) * 100 : null;
@@ -2009,14 +2046,14 @@ async function smartInsightApi(request, env, businessId, isAdmin = false) {
     risiko_stok: risikoStok,
     produk_tidak_bergerak: slowMovers,
     kombinasi_produk: topPairs,
-    catatan_jam_ramai: "Zona waktu toko belum dikonfigurasi; analisis jam ramai ditunda agar tidak menampilkan jam yang keliru.",
+    transaksi_per_jam: hourlyData,
   };
   const recommendations = buildInsightRecommendations(facts, focus);
   const fallback = {
     ringkasan: buildInsightSummary(facts, focus),
     produk_terlaris: top7.length ? `${top7[0].nama} terjual ${top7[0].qty} unit dalam 7 hari terakhir.` : "Belum ada penjualan produk dalam 7 hari terakhir.",
     stok_menipis: risikoStok.length ? risikoStok.slice(0, 3).map((item) => `${item.nama}: stok ${item.stok}, terjual ${item.terjual_7_hari} unit/7 hari`).join("; ") : "Belum ditemukan risiko stok berdasarkan laju penjualan 7 hari terakhir.",
-    jam_ramai: facts.catatan_jam_ramai,
+    jam_ramai: busyHoursSummary,
     saran_penjualan: recommendations[0]?.action || "Lanjutkan pencatatan transaksi agar rekomendasi semakin akurat.",
     kartu: [
       { judul: "Penjualan 7 hari", isi: rupiah(total7), tipe: "success" },
