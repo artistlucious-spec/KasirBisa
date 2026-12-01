@@ -147,6 +147,29 @@
       <div><span>Produk terlaris</span><strong id="fact-produk">-</strong></div>
       <div><span>Produk stok rendah</span><strong id="fact-stok">-</strong></div>
     </section>
+
+    <section id="chatbot-window" class="chatbot-window" role="dialog" aria-modal="false" aria-labelledby="chatbot-title" hidden>
+      <header class="chatbot-header">
+        <div>
+          <h2 id="chatbot-title">Tanya Smart Insight</h2>
+          <p>Asisten usaha yang memahami ringkasan toko Anda.</p>
+        </div>
+        <button id="chatbot-close" class="chatbot-close" type="button" aria-label="Tutup chat">×</button>
+      </header>
+      <div id="chatbot-messages" class="chatbot-messages" role="log" aria-live="polite" aria-relevant="additions text">
+        <p class="chatbot-message assistant">Halo! Silakan tanya tentang usaha, penjualan, atau stok Anda.</p>
+      </div>
+      <p id="chatbot-status" class="chatbot-status" role="status" aria-live="polite"></p>
+      <form id="chatbot-form" class="chatbot-form">
+        <label class="visually-hidden" for="chatbot-input">Tulis pertanyaan Anda</label>
+        <input id="chatbot-input" type="text" maxlength="1200" autocomplete="off" placeholder="Tulis pertanyaan..." required>
+        <button id="chatbot-send" type="submit">Kirim</button>
+      </form>
+    </section>
+
+    <section class="chatbot-panel">
+      <button class="Tanya" type="button" aria-expanded="false" aria-controls="chatbot-window">Tanya Smart Insight</button>
+    </section>
   </main>
 
   <script src="scripts/navigation.js"></script>

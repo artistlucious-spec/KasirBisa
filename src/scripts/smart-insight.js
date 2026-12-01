@@ -375,3 +375,80 @@ button.addEventListener("click", generateInsight);
 for (const item of focusButtons) { const active = item.dataset.focus === selectedFocus; item.classList.toggle("active", active); item.setAttribute("aria-pressed", String(active)); }
 focusDescription.textContent = focusDescriptions[selectedFocus] || focusDescriptions.automatic;
 restoreLastInsight().catch((error) => console.error("[SMART_INSIGHT_RESTORE ERROR]", error));
+
+const chatLauncher = document.querySelector(".chatbot-panel .Tanya");
+const chatWindow = document.getElementById("chatbot-window");
+const chatClose = document.getElementById("chatbot-close");
+const chatMessagesElement = document.getElementById("chatbot-messages");
+const chatStatus = document.getElementById("chatbot-status");
+const chatForm = document.getElementById("chatbot-form");
+const chatInput = document.getElementById("chatbot-input");
+const chatSend = document.getElementById("chatbot-send");
+let chatHistory = [];
+
+function appendChatMessage(role, content) {
+  const message = document.createElement("p");
+  message.className = `chatbot-message ${role}`;
+  message.textContent = content;
+  chatMessagesElement.append(message);
+  while (chatMessagesElement.children.length > 21) {
+    chatMessagesElement.removeChild(chatMessagesElement.children[1] || chatMessagesElement.firstElementChild);
+  }
+  chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
+}
+
+function setChatStatus(message, isError = false) {
+  chatStatus.textContent = message;
+  chatStatus.className = `chatbot-status${isError ? " error" : ""}`;
+}
+
+function setChatOpen(isOpen) {
+  chatWindow.hidden = !isOpen;
+  chatLauncher.setAttribute("aria-expanded", String(isOpen));
+  if (isOpen) chatInput.focus();
+  else chatLauncher.focus();
+}
+
+chatLauncher.addEventListener("click", () => setChatOpen(chatWindow.hidden));
+chatClose.addEventListener("click", () => setChatOpen(false));
+chatForm.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const question = chatInput.value.trim();
+  if (!question || chatSend.disabled) return;
+
+  chatHistory.push({ role: "user", content: question });
+  chatHistory = chatHistory.slice(-8);
+  appendChatMessage("user", question);
+  chatInput.value = "";
+  chatInput.disabled = true;
+  chatSend.disabled = true;
+  setChatStatus("Menyiapkan jawaban...");
+
+  try {
+    const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jakarta";
+    const response = await fetch("/api/smart-insight", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action: "chat", focus: selectedFocus, time_zone: timeZone, messages: chatHistory }),
+    });
+    const data = await response.json().catch(() => ({}));
+    if (response.status === 401) {
+      window.location.replace("/login.html");
+      return;
+    }
+    if (!response.ok || data.success !== true || typeof data.answer !== "string") {
+      throw new Error(data.error || "Chat Smart Insight tidak dapat menjawab saat ini.");
+    }
+
+    chatHistory.push({ role: "assistant", content: data.answer });
+    chatHistory = chatHistory.slice(-8);
+    appendChatMessage("assistant", data.answer);
+    setChatStatus("");
+  } catch (error) {
+    setChatStatus(error.message || "Chat Smart Insight tidak dapat menjawab saat ini.", true);
+  } finally {
+    chatInput.disabled = false;
+    chatSend.disabled = false;
+    chatInput.focus();
+  }
+});
