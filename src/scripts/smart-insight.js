@@ -397,11 +397,89 @@ let chatStorageKey = "";
 let chatStorageReady = false;
 
 function appendChatMessage(role, content) {
-  const message = document.createElement("p");
+  const message = document.createElement("div");
   message.className = `chatbot-message ${role}`;
-  message.textContent = content;
+  if (role === "assistant") renderChatMarkdown(message, content);
+  else message.textContent = content;
   chatMessagesElement.append(message);
   chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
+}
+
+function appendChatInlineFormatting(element, text) {
+  const formatting = /(\*\*[^*\n]+\*\*|__[^_\n]+__|`[^`\n]+`|\*[^*\n]+\*|_[^_\n]+_)/g;
+  let position = 0;
+  for (const match of text.matchAll(formatting)) {
+    if (match.index > position) element.append(document.createTextNode(text.slice(position, match.index)));
+    const token = match[0];
+    const isStrong = token.startsWith("**") || token.startsWith("__");
+    const isCode = token.startsWith("`");
+    const wrapper = document.createElement(isStrong ? "strong" : isCode ? "code" : "em");
+    wrapper.textContent = token.slice(isStrong || isCode ? 2 : 1, -(isStrong || isCode ? 2 : 1));
+    element.append(wrapper);
+    position = match.index + token.length;
+  }
+  if (position < text.length) element.append(document.createTextNode(text.slice(position)));
+}
+
+function renderChatMarkdown(container, content) {
+  let paragraph = [];
+  let list = null;
+  let listType = "";
+
+  function flushParagraph() {
+    if (paragraph.length === 0) return;
+    const element = document.createElement("p");
+    paragraph.forEach((line, index) => {
+      if (index > 0) element.append(document.createElement("br"));
+      appendChatInlineFormatting(element, line);
+    });
+    container.append(element);
+    paragraph = [];
+  }
+
+  function endList() {
+    list = null;
+    listType = "";
+  }
+
+  for (const line of String(content).replace(/\r\n?/g, "\n").split("\n")) {
+    if (!line.trim()) {
+      flushParagraph();
+      endList();
+      continue;
+    }
+
+    const heading = line.match(/^\s{0,3}(#{1,3})\s+(.+?)\s*#*\s*$/);
+    if (heading) {
+      flushParagraph();
+      endList();
+      const element = document.createElement("h3");
+      appendChatInlineFormatting(element, heading[2]);
+      container.append(element);
+      continue;
+    }
+
+    const item = line.match(/^\s*(?:(?:[-*+])|(?:\d+[.)]))\s+(.+)$/);
+    if (item) {
+      flushParagraph();
+      const nextListType = /^\s*\d/.test(line) ? "ol" : "ul";
+      if (!list || listType !== nextListType) {
+        endList();
+        list = document.createElement(nextListType);
+        listType = nextListType;
+        container.append(list);
+      }
+      const element = document.createElement("li");
+      appendChatInlineFormatting(element, item[1]);
+      list.append(element);
+      continue;
+    }
+
+    endList();
+    paragraph.push(line);
+  }
+
+  flushParagraph();
 }
 
 function setChatStatus(message, isError = false) {

@@ -1541,6 +1541,14 @@ dialog::backdrop { background:rgba(15,35,60,.48); backdrop-filter:blur(3px); }
 }
 .chatbot-message.assistant { align-self: flex-start; background: var(--canvas); color: var(--ink); }
 .chatbot-message.user { align-self: flex-end; background: var(--green); color: var(--white); }
+.chatbot-message > :first-child { margin-top: 0; }
+.chatbot-message > :last-child { margin-bottom: 0; }
+.chatbot-message p { margin: 0 0 8px; }
+.chatbot-message ul,
+.chatbot-message ol { margin: 0 0 8px; padding-left: 20px; }
+.chatbot-message li { margin: 3px 0; }
+.chatbot-message h3 { margin: 8px 0 4px; font-size: inherit; }
+.chatbot-message code { padding: 1px 4px; border-radius: 4px; background: rgba(24, 48, 78, .08); font-family: Consolas, monospace; }
 .chatbot-status { min-height: 0; margin: 0; padding: 0 14px; color: var(--muted); font-size: 11px; }
 .chatbot-status:not(:empty) { padding-top: 8px; }
 .chatbot-status.error { color: var(--red); }
