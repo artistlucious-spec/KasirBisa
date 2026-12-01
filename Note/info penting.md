@@ -1,6 +1,6 @@
 # Informasi Penting Sebelum Menjalankan Kasir Bisa
 
-> **Jangan buka `src/index.html` dengan klik dua kali lalu mengharapkan aplikasi berfungsi penuh.** Kasir Bisa memanggil API untuk login, produk, transaksi, dan profil. API tersebut berjalan bersama Cloudflare Pages Functions dan membutuhkan database D1.
+> **Jangan buka `src/kasir.html` dengan klik dua kali lalu mengharapkan aplikasi berfungsi penuh.** Kasir Bisa memanggil API untuk login, produk, transaksi, dan profil. API tersebut berjalan bersama Cloudflare Pages Functions dan membutuhkan database D1. `src/index.html` adalah halaman publik; aplikasi kasir berada di `/kasir.html`.
 
 ## Apakah aplikasi wajib di-hosting?
 

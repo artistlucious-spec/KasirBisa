@@ -384,22 +384,200 @@ const chatStatus = document.getElementById("chatbot-status");
 const chatForm = document.getElementById("chatbot-form");
 const chatInput = document.getElementById("chatbot-input");
 const chatSend = document.getElementById("chatbot-send");
+const chatNewButton = document.getElementById("chatbot-new-chat");
+const chatHistoryToggle = document.getElementById("chatbot-history-toggle");
+const chatHistoryView = document.getElementById("chatbot-history");
+const chatHistoryList = document.getElementById("chatbot-history-list");
+const chatHistoryEmpty = document.getElementById("chatbot-history-empty");
+const CHAT_WELCOME_MESSAGE = "Halo! Silakan tanya tentang usaha, penjualan, atau stok Anda.";
 let chatHistory = [];
+let chatConversations = [];
+let activeConversationId = null;
+let chatStorageKey = "";
+let chatStorageReady = false;
 
 function appendChatMessage(role, content) {
   const message = document.createElement("p");
   message.className = `chatbot-message ${role}`;
   message.textContent = content;
   chatMessagesElement.append(message);
-  while (chatMessagesElement.children.length > 21) {
-    chatMessagesElement.removeChild(chatMessagesElement.children[1] || chatMessagesElement.firstElementChild);
-  }
   chatMessagesElement.scrollTop = chatMessagesElement.scrollHeight;
 }
 
 function setChatStatus(message, isError = false) {
   chatStatus.textContent = message;
   chatStatus.className = `chatbot-status${isError ? " error" : ""}`;
+}
+
+function renderChatMessages(messages) {
+  chatMessagesElement.replaceChildren();
+  if (messages.length === 0) {
+    appendChatMessage("assistant", CHAT_WELCOME_MESSAGE);
+    return;
+  }
+  for (const message of messages) appendChatMessage(message.role, message.content);
+}
+
+function currentConversation() {
+  return chatConversations.find((conversation) => conversation.id === activeConversationId) || null;
+}
+
+function saveChatStore() {
+  if (!chatStorageReady || !chatStorageKey) return false;
+  try {
+    localStorage.setItem(chatStorageKey, JSON.stringify({
+      version: 1,
+      activeId: activeConversationId,
+      conversations: chatConversations,
+    }));
+    return true;
+  } catch (error) {
+    console.error("[SMART_INSIGHT_CHAT_STORAGE WRITE ERROR]", error);
+    setChatStatus("Riwayat tidak dapat disimpan di browser ini. Percakapan tetap bisa digunakan sementara.", true);
+    return false;
+  }
+}
+
+function formatChatDate(timestamp) {
+  return Number.isFinite(timestamp)
+    ? new Date(timestamp).toLocaleString("id-ID", { dateStyle: "short", timeStyle: "short" })
+    : "";
+}
+
+function renderChatHistoryList() {
+  chatHistoryList.replaceChildren();
+  const sorted = [...chatConversations].sort((a, b) => b.updatedAt - a.updatedAt);
+  chatHistoryEmpty.hidden = sorted.length > 0;
+  for (const conversation of sorted) {
+    const item = document.createElement("li");
+    const openButton = document.createElement("button");
+    openButton.className = "chatbot-history-open";
+    openButton.type = "button";
+    const title = document.createElement("span");
+    title.textContent = conversation.title;
+    const date = document.createElement("small");
+    date.textContent = formatChatDate(conversation.updatedAt);
+    openButton.append(title, date);
+    openButton.addEventListener("click", () => openChatConversation(conversation.id));
+
+    const deleteButton = document.createElement("button");
+    deleteButton.className = "chatbot-history-delete";
+    deleteButton.type = "button";
+    deleteButton.textContent = "Hapus";
+    deleteButton.setAttribute("aria-label", `Hapus percakapan ${conversation.title}`);
+    deleteButton.addEventListener("click", () => deleteChatConversation(conversation.id));
+    item.append(openButton, deleteButton);
+    chatHistoryList.append(item);
+  }
+}
+
+function showChatHistory(show) {
+  chatHistoryView.hidden = !show;
+  chatMessagesElement.hidden = show;
+  chatStatus.hidden = show;
+  chatForm.hidden = show;
+  chatHistoryToggle.setAttribute("aria-expanded", String(show));
+  chatHistoryToggle.textContent = show ? "Tutup riwayat" : "Riwayat";
+  if (show) renderChatHistoryList();
+}
+
+function setChatNavigationDisabled(disabled) {
+  chatNewButton.disabled = disabled;
+  chatHistoryToggle.disabled = disabled;
+}
+
+function startNewChat() {
+  activeConversationId = null;
+  chatHistory = [];
+  renderChatMessages(chatHistory);
+  showChatHistory(false);
+  setChatStatus("");
+  saveChatStore();
+}
+
+function openChatConversation(id) {
+  const conversation = chatConversations.find((item) => item.id === id);
+  if (!conversation) return;
+  activeConversationId = conversation.id;
+  chatHistory = conversation.messages.map((message) => ({ ...message }));
+  renderChatMessages(chatHistory);
+  showChatHistory(false);
+  setChatStatus("");
+  saveChatStore();
+}
+
+function deleteChatConversation(id) {
+  const conversation = chatConversations.find((item) => item.id === id);
+  if (!conversation || !window.confirm(`Hapus percakapan "${conversation.title}" dari browser ini?`)) return;
+  chatConversations = chatConversations.filter((item) => item.id !== id);
+  if (activeConversationId === id) {
+    activeConversationId = null;
+    chatHistory = [];
+    renderChatMessages(chatHistory);
+  }
+  if (saveChatStore()) setChatStatus("");
+  renderChatHistoryList();
+}
+
+function createChatConversation(question) {
+  const title = question.replace(/\s+/g, " ").trim();
+  const conversation = {
+    id: globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+    title: title.length > 48 ? `${title.slice(0, 45)}...` : title,
+    updatedAt: Date.now(),
+    messages: [],
+  };
+  chatConversations.unshift(conversation);
+  activeConversationId = conversation.id;
+  return conversation;
+}
+
+async function initializeChatHistory() {
+  try {
+    await window.kasirSessionPromise;
+    const username = window.kasirSessionData?.username;
+    if (!username) throw new Error("Sesi akun tidak tersedia untuk memuat riwayat percakapan.");
+    chatStorageKey = `kasirbisa-smart-insight-chat:${encodeURIComponent(username)}`;
+    const stored = localStorage.getItem(chatStorageKey);
+    if (stored) {
+      const data = JSON.parse(stored);
+      if (data?.version !== 1 || !Array.isArray(data.conversations)) {
+        throw new Error("Format riwayat percakapan di browser tidak dikenali.");
+      }
+      chatConversations = data.conversations
+        .filter((conversation) => conversation
+          && typeof conversation.id === "string"
+          && typeof conversation.title === "string"
+          && Array.isArray(conversation.messages))
+        .map((conversation) => ({
+          id: conversation.id,
+          title: conversation.title,
+          updatedAt: Number.isFinite(conversation.updatedAt) ? conversation.updatedAt : 0,
+          messages: conversation.messages.filter((message) => message
+            && ["user", "assistant"].includes(message.role)
+            && typeof message.content === "string"
+            && message.content.trim()),
+        }));
+      activeConversationId = typeof data.activeId === "string" ? data.activeId : null;
+    }
+    chatStorageReady = true;
+    const active = currentConversation();
+    if (active) {
+      chatHistory = active.messages.map((message) => ({ ...message }));
+      renderChatMessages(chatHistory);
+    } else {
+      startNewChat();
+    }
+    renderChatHistoryList();
+  } catch (error) {
+    console.error("[SMART_INSIGHT_CHAT_STORAGE READ ERROR]", error);
+    renderChatMessages([]);
+    setChatStatus("Riwayat tidak dapat dibaca dari browser ini. Anda tetap bisa chat, tetapi percakapan tidak akan tersimpan.", true);
+  } finally {
+    chatInput.disabled = false;
+    chatSend.disabled = false;
+    setChatNavigationDisabled(false);
+  }
 }
 
 function setChatOpen(isOpen) {
@@ -411,25 +589,39 @@ function setChatOpen(isOpen) {
 
 chatLauncher.addEventListener("click", () => setChatOpen(chatWindow.hidden));
 chatClose.addEventListener("click", () => setChatOpen(false));
+chatNewButton.addEventListener("click", startNewChat);
+chatHistoryToggle.addEventListener("click", () => showChatHistory(chatHistoryView.hidden));
 chatForm.addEventListener("submit", async (event) => {
   event.preventDefault();
   const question = chatInput.value.trim();
   if (!question || chatSend.disabled) return;
 
+  let conversation = currentConversation();
+  if (!conversation) conversation = createChatConversation(question);
+  if (chatHistory.length === 0) conversation.title = question.replace(/\s+/g, " ").trim().slice(0, 48);
   chatHistory.push({ role: "user", content: question });
-  chatHistory = chatHistory.slice(-8);
+  conversation.messages = chatHistory;
+  conversation.updatedAt = Date.now();
+  const userMessageSaved = saveChatStore();
+  renderChatHistoryList();
   appendChatMessage("user", question);
   chatInput.value = "";
   chatInput.disabled = true;
   chatSend.disabled = true;
-  setChatStatus("Menyiapkan jawaban...");
+  setChatNavigationDisabled(true);
+  setChatStatus(
+    userMessageSaved
+      ? "Menyiapkan jawaban..."
+      : "Menyiapkan jawaban... Riwayat tidak tersimpan di browser ini.",
+    !userMessageSaved
+  );
 
   try {
     const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone || "Asia/Jakarta";
     const response = await fetch("/api/smart-insight", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "chat", focus: selectedFocus, time_zone: timeZone, messages: chatHistory }),
+      body: JSON.stringify({ action: "chat", focus: selectedFocus, time_zone: timeZone, messages: chatHistory.slice(-8) }),
     });
     const data = await response.json().catch(() => ({}));
     if (response.status === 401) {
@@ -441,14 +633,24 @@ chatForm.addEventListener("submit", async (event) => {
     }
 
     chatHistory.push({ role: "assistant", content: data.answer });
-    chatHistory = chatHistory.slice(-8);
+    conversation.messages = chatHistory;
+    conversation.updatedAt = Date.now();
+    const saved = saveChatStore();
+    renderChatHistoryList();
     appendChatMessage("assistant", data.answer);
-    setChatStatus("");
+    if (saved) setChatStatus("");
   } catch (error) {
-    setChatStatus(error.message || "Chat Smart Insight tidak dapat menjawab saat ini.", true);
+    const message = error.message || "Chat Smart Insight tidak dapat menjawab saat ini.";
+    setChatStatus(
+      userMessageSaved ? message : `${message} Riwayat tidak tersimpan di browser ini.`,
+      true
+    );
   } finally {
     chatInput.disabled = false;
     chatSend.disabled = false;
+    setChatNavigationDisabled(false);
     chatInput.focus();
   }
 });
+
+initializeChatHistory();

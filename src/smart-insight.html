@@ -156,14 +156,23 @@
         </div>
         <button id="chatbot-close" class="chatbot-close" type="button" aria-label="Tutup chat">×</button>
       </header>
+      <nav class="chatbot-toolbar" aria-label="Kelola percakapan">
+        <button id="chatbot-new-chat" type="button" disabled>Percakapan baru</button>
+        <button id="chatbot-history-toggle" type="button" aria-expanded="false" aria-controls="chatbot-history" disabled>Riwayat</button>
+      </nav>
+      <section id="chatbot-history" class="chatbot-history" aria-label="Riwayat percakapan" hidden>
+        <p>Riwayat tersimpan di browser ini dan tidak disinkronkan. Jangan gunakan fitur ini untuk menyimpan informasi sensitif.</p>
+        <p id="chatbot-history-empty" hidden>Belum ada percakapan tersimpan.</p>
+        <ul id="chatbot-history-list"></ul>
+      </section>
       <div id="chatbot-messages" class="chatbot-messages" role="log" aria-live="polite" aria-relevant="additions text">
         <p class="chatbot-message assistant">Halo! Silakan tanya tentang usaha, penjualan, atau stok Anda.</p>
       </div>
       <p id="chatbot-status" class="chatbot-status" role="status" aria-live="polite"></p>
       <form id="chatbot-form" class="chatbot-form">
         <label class="visually-hidden" for="chatbot-input">Tulis pertanyaan Anda</label>
-        <input id="chatbot-input" type="text" maxlength="1200" autocomplete="off" placeholder="Tulis pertanyaan..." required>
-        <button id="chatbot-send" type="submit">Kirim</button>
+        <input id="chatbot-input" type="text" maxlength="1200" autocomplete="off" placeholder="Tulis pertanyaan..." required disabled>
+        <button id="chatbot-send" type="submit" disabled>Kirim</button>
       </form>
     </section>
 

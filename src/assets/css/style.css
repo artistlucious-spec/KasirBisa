@@ -1440,7 +1440,7 @@ dialog::backdrop { background:rgba(15,35,60,.48); backdrop-filter:blur(3px); }
   bottom: calc(82px + env(safe-area-inset-bottom));
   z-index: 9998;
   display: grid;
-  grid-template-rows: auto minmax(100px, 1fr) auto auto;
+  grid-template-rows: auto auto minmax(100px, 1fr) auto auto;
   width: min(390px, calc(100vw - 32px));
   height: min(560px, calc(100dvh - 112px));
   overflow: hidden;
@@ -1473,6 +1473,53 @@ dialog::backdrop { background:rgba(15,35,60,.48); backdrop-filter:blur(3px); }
   font-size: 22px;
   line-height: 1;
 }
+.chatbot-toolbar {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--line);
+}
+.chatbot-toolbar button,
+.chatbot-history-delete {
+  min-height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--white);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+}
+.chatbot-toolbar button:disabled,
+.chatbot-history-delete:disabled { cursor: not-allowed; opacity: .6; }
+.chatbot-history {
+  min-height: 0;
+  padding: 10px 12px;
+  overflow-y: auto;
+}
+.chatbot-history[hidden] { display: none; }
+.chatbot-history > p { margin: 0 0 8px; color: var(--muted); font-size: 11px; line-height: 1.4; }
+.chatbot-history ul { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.chatbot-history li { display: flex; align-items: center; gap: 8px; }
+.chatbot-history-open {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+  gap: 3px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--canvas);
+  color: var(--ink);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+}
+.chatbot-history-open span { overflow: hidden; font-size: 12px; font-weight: 700; text-overflow: ellipsis; white-space: nowrap; }
+.chatbot-history-open small { color: var(--muted); font-size: 10px; }
+.chatbot-history-delete { flex: 0 0 auto; color: var(--red); }
 .chatbot-messages {
   display: flex;
   flex-direction: column;

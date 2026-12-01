@@ -11,7 +11,7 @@ Kasir Bisa Web adalah aplikasi kasir untuk katalog produk, stok, pembayaran, riw
 - **Browser:** HTML, CSS, dan JavaScript tanpa framework frontend.
 - **Hosting dan API:** Cloudflare Pages dan Pages Functions.
 - **Database:** Cloudflare D1 (SQLite).
-- **Analisis AI:** Gemini API opsional. Tanpa key, aplikasi tetap membuat ringkasan dasar dari data.
+- **Analisis AI:** Helipod opsional. Tanpa key, aplikasi tetap membuat ringkasan dasar dari data.
 - **Bahasa antarmuka:** Indonesia; nama file, kolom data, dan pesan antarmuka banyak memakai istilah Indonesia.
 
 Tidak ada langkah kompilasi framework. File website berada langsung di `src/`; perintah `npm run build` saat ini hanya mencetak informasi tersebut, bukan membuat bundel.
@@ -28,7 +28,7 @@ npm run d1:migrate:local
 npm run dev
 ```
 
-Setelah Wrangler menampilkan alamat lokal, buka alamat itu di browser. Isi `.dev.vars` sesuai kebutuhan lokal; `GEMINI_API_KEY` hanya diperlukan untuk analisis Gemini. Jangan membagikan atau mengunggah `.dev.vars`, nilai secret, token, ataupun database lokal.
+Setelah Wrangler menampilkan alamat lokal, buka alamat itu di browser. Isi `.dev.vars` sesuai kebutuhan lokal; `HELIPOD_API_KEY` hanya diperlukan untuk analisis AI melalui Helipod. Jangan membagikan atau mengunggah `.dev.vars`, nilai secret, token, ataupun database lokal.
 
 Perintah lain:
 
@@ -145,7 +145,8 @@ kasir bisa web/
 │   ├── penjelasan.md
 │   └── Proposal STEAMPreneur SMKN 6 KDI Tahun 2026.pdf
 └── src/
-    ├── index.html
+    ├── index.html (beranda publik)
+    ├── kasir.html
     ├── login.html
     ├── panduan.html
     ├── profile.html
@@ -194,7 +195,7 @@ kasir bisa web/
 
 | File | Isi dan kegunaan |
 |---|---|
-| `.dev.vars.example` | Contoh nama variabel lokal untuk secret autentikasi, akun legacy opsional, serta Gemini. Isinya contoh, bukan tempat menaruh secret produksi. |
+| `.dev.vars.example` | Contoh nama variabel lokal untuk secret autentikasi, akun legacy opsional, serta Helipod. Isinya contoh, bukan tempat menaruh secret produksi. |
 | `.gitignore` | Mencegah `.dev.vars`, `.wrangler/`, dan `node_modules/` ikut dimasukkan ke Git. |
 | `CHANGELOG.md` | Catatan perubahan penting aplikasi. |
 | `package.json` | Nama package, skrip npm, dan dependensi pengembangan Wrangler. |
@@ -239,11 +240,12 @@ Route API sebagian besar hanya meneruskan `request`, `env`, dan konteks Pages ke
 
 | File | Fungsi halaman |
 |---|---|
-| `src/index.html` | Halaman kasir: kamera/barcode, katalog, keranjang, tunai/QRIS, ringkasan, dan dialog struk. |
+| `src/index.html` | Beranda publik untuk pengunjung dan mesin pencari. |
+| `src/kasir.html` | Halaman kasir: kamera/barcode, katalog, keranjang, tunai/QRIS, ringkasan, dan dialog struk. |
 | `src/login.html` | Form login untuk akun yang sudah terdaftar. |
 | `src/signup.html` | Form pendaftaran nama usaha, pengguna, WhatsApp, dan password. |
 | `src/rekap.html` | Tabel transaksi, pencarian, filter produk, dan tombol CSV. |
-| `src/smart-insight.html` | Tampilan ringkasan, kartu insight, fakta transaksi, dan status konfigurasi Gemini. |
+| `src/smart-insight.html` | Tampilan ringkasan, kartu insight, fakta transaksi, dan status konfigurasi AI. |
 | `src/profile.html` | Tampilan serta form username, foto profil, penggantian password, dan pengaturan QRIS toko. |
 | `src/panduan.html` | Petunjuk penggunaan yang dapat dibuka pengguna dari menu aplikasi. |
 
@@ -330,4 +332,4 @@ Saat meminta AI membantu, sertakan nama fitur dan gejala yang terlihat, langkah 
 5. Menjalankan pemeriksaan sintaks JavaScript serta `npm run build`; uji manual alur yang berubah karena proyek belum mempunyai test runner otomatis.
 6. Tidak mencetak, menyalin, atau meminta nilai secret, data login, isi database lokal, maupun informasi akun dari file lokal.
 
-Untuk masalah checkout, mulai dari alur `src/index.html` → `src/scripts/app.js` → `functions/api/transactions.js` → `worker.js` → tabel transaksi di migrasi. Untuk masalah tampilan, telusuri HTML, ID elemen, skrip yang memasang event, lalu selector terkait di `src/assets/css/style.css`.
+Untuk masalah checkout, mulai dari alur `src/kasir.html` → `src/scripts/app.js` → `functions/api/transactions.js` → `worker.js` → tabel transaksi di migrasi. Untuk masalah tampilan, telusuri HTML, ID elemen, skrip yang memasang event, lalu selector terkait di `src/assets/css/style.css`.
