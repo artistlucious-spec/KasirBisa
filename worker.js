@@ -8,12 +8,14 @@ const PASSWORD_HASH_ITERATIONS = 100_000;
 const WHATSAPP_LOGIN_CODE_SECONDS = 10 * 60;
 const WHATSAPP_LOGIN_MAX_ATTEMPTS = 5;
 const WHATSAPP_LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
+const PASSWORD_LOGIN_MAX_ATTEMPTS = 5;
+const PASSWORD_LOGIN_WINDOW_SECONDS = 15 * 60;
 const AUTH_SETUP_MESSAGE = "Autentikasi belum siap. Administrator perlu mengatur AUTH_SESSION_SECRET dan menerapkan migrasi D1 terbaru.";
 const textEncoder = new TextEncoder();
 const USER_SELECT = `SELECT
   users.id, users.business_id, users.username, users.whatsapp,
   users.password_hash, users.password_salt, users.password_iterations,
-  users.password_encrypted, users.profile_image, users.session_version, users.is_active,
+  users.profile_image, users.session_version, users.is_active,
   businesses.name AS business_name
   FROM users JOIN businesses ON businesses.id = users.business_id`;
 
@@ -75,55 +77,6 @@ async function hashPassword(password) {
   };
 }
 
-async function passwordEncryptionKey(secret, usages) {
-  const keyMaterial = await crypto.subtle.importKey(
-    "raw",
-    textEncoder.encode(secret),
-    "HKDF",
-    false,
-    ["deriveKey"]
-  );
-  return crypto.subtle.deriveKey(
-    {
-      name: "HKDF",
-      hash: "SHA-256",
-      salt: textEncoder.encode("KasirBisa/password-view/v1"),
-      info: textEncoder.encode("AES-GCM password encryption"),
-    },
-    keyMaterial,
-    { name: "AES-GCM", length: 256 },
-    false,
-    usages
-  );
-}
-
-async function encryptPassword(password, secret) {
-  const iv = crypto.getRandomValues(new Uint8Array(12));
-  const key = await passwordEncryptionKey(secret, ["encrypt"]);
-  const ciphertext = await crypto.subtle.encrypt(
-    { name: "AES-GCM", iv },
-    key,
-    textEncoder.encode(password)
-  );
-  return `v1.${bytesToBase64Url(iv)}.${bytesToBase64Url(new Uint8Array(ciphertext))}`;
-}
-
-async function decryptPassword(encryptedPassword, secret) {
-  const [version, encodedIv, encodedCiphertext, ...extra] = String(encryptedPassword || "").split(".");
-  if (version !== "v1" || !encodedIv || !encodedCiphertext || extra.length) {
-    throw new Error("Format password terenkripsi tidak valid.");
-  }
-  const iv = base64UrlToBytes(encodedIv);
-  if (iv.length !== 12) throw new Error("Format password terenkripsi tidak valid.");
-  const key = await passwordEncryptionKey(secret, ["decrypt"]);
-  const plaintext = await crypto.subtle.decrypt(
-    { name: "AES-GCM", iv },
-    key,
-    base64UrlToBytes(encodedCiphertext)
-  );
-  return new TextDecoder().decode(plaintext);
-}
-
 async function verifyPassword(password, profile) {
   let salt;
   let expectedHash;
@@ -155,15 +108,13 @@ async function getOrCreateLegacyUser(env) {
   if (user || !bootstrapCredentialsConfigured(env)) return user;
 
   const credentials = await hashPassword(env.KASIR_PASSWORD);
-  const encryptedPassword = await encryptPassword(env.KASIR_PASSWORD, env.AUTH_SESSION_SECRET);
   await env.DB.prepare(
-    "INSERT OR IGNORE INTO users (id, business_id, username, password_hash, password_salt, password_iterations, password_encrypted) VALUES ('legacy-owner', 'legacy-business', ?, ?, ?, ?, ?)"
+    "INSERT OR IGNORE INTO users (id, business_id, username, password_hash, password_salt, password_iterations) VALUES ('legacy-owner', 'legacy-business', ?, ?, ?, ?)"
   ).bind(
     env.KASIR_USERNAME.trim(),
     credentials.hash,
     credentials.salt,
-    credentials.iterations,
-    encryptedPassword
+    credentials.iterations
   ).run();
   user = await getUserById(env, "legacy-owner");
   return user;
@@ -501,9 +452,9 @@ async function authApi(request, env, pathname) {
       || !username || username.length > 128
       || !/^[+()\d\s.-]+$/.test(rawWhatsapp)
       || !/^[\d]{8,15}$/.test(whatsapp)
-      || password.length < 4 || password.length > 12
+      || password.length < 12 || password.length > 128
     ) {
-      return json({ error: "Periksa kembali nama usaha, nama pengguna, WhatsApp, dan kata sandi (4–12 karakter)." }, 400);
+      return json({ error: "Periksa kembali nama usaha, nama pengguna, WhatsApp, dan kata sandi (minimal 12 karakter, maksimal 128)." }, 400);
     }
 
     // Pemeriksaan awal memberi pesan ramah; indeks unik database tetap menjadi penjaga terakhir.
@@ -515,11 +466,10 @@ async function authApi(request, env, pathname) {
     const userId = crypto.randomUUID();
     const businessId = crypto.randomUUID();
     const credentials = await hashPassword(password);
-    const encryptedPassword = await encryptPassword(password, env.AUTH_SESSION_SECRET);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO businesses (id, name) VALUES (?, ?)").bind(businessId, businessName),
       env.DB.prepare(
-        "INSERT INTO users (id, business_id, username, whatsapp, password_hash, password_salt, password_iterations, password_encrypted) VALUES (?, ?, ?, ?, ?, ?, ?, ?)"
+        "INSERT INTO users (id, business_id, username, whatsapp, password_hash, password_salt, password_iterations) VALUES (?, ?, ?, ?, ?, ?, ?)"
       ).bind(
         userId,
         businessId,
@@ -527,8 +477,7 @@ async function authApi(request, env, pathname) {
         whatsapp,
         credentials.hash,
         credentials.salt,
-        credentials.iterations,
-        encryptedPassword
+        credentials.iterations
       ),
     ]);
 
@@ -553,6 +502,14 @@ async function authApi(request, env, pathname) {
     const password = typeof body.password === "string" ? body.password : "";
     if (username.length > 128 || password.length > 256 || !username || !password) {
       return json({ error: "Nama pengguna/usaha atau kata sandi salah." }, 401);
+    }
+    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
+    const loginAttemptKey = `${username.toLowerCase()}|${clientIp}`;
+    const recentAttempts = await env.DB.prepare(
+      "SELECT COUNT(*) AS count FROM login_attempts WHERE attempt_key = ? AND attempted_at >= datetime('now', ?)"
+    ).bind(loginAttemptKey, `-${PASSWORD_LOGIN_WINDOW_SECONDS} seconds`).first();
+    if (Number(recentAttempts?.count || 0) >= PASSWORD_LOGIN_MAX_ATTEMPTS) {
+      return json({ error: "Terlalu banyak percobaan masuk. Coba lagi setelah 15 menit." }, 429);
     }
 
     let user = await env.DB.prepare(
@@ -581,14 +538,15 @@ async function authApi(request, env, pathname) {
       ? await verifyPassword(password, user)
       : await derivePasswordHash(password, new Uint8Array(16), PASSWORD_HASH_ITERATIONS);
     if (!user || Number(user.is_active) !== 1 || !passwordMatches) {
+      await env.DB.prepare(
+        "INSERT INTO login_attempts (attempt_key, attempted_at) VALUES (?, datetime('now'))"
+      ).bind(loginAttemptKey).run();
       return json({ error: "Nama pengguna/usaha atau kata sandi salah." }, 401);
     }
 
-    const encryptedPassword = await encryptPassword(password, env.AUTH_SESSION_SECRET);
     await env.DB.prepare(
-      "UPDATE users SET password_encrypted = ? WHERE id = ?"
-    ).bind(encryptedPassword, user.id).run();
-
+      "DELETE FROM login_attempts WHERE attempt_key = ?"
+    ).bind(loginAttemptKey).run();
     const token = await createSessionToken(env.AUTH_SESSION_SECRET, user.id, user.session_version);
     return json({ success: true }, 200, cookieHeaders(request, token, AUTH_SESSION_SECONDS));
   }
@@ -619,21 +577,11 @@ async function authApi(request, env, pathname) {
       return json({ error: "Sesi login tidak valid. Silakan masuk kembali." }, 401);
     }
     if (request.method === "GET") {
-      let password = null;
-      if (user.password_encrypted) {
-        try {
-          password = await decryptPassword(user.password_encrypted, env.AUTH_SESSION_SECRET);
-        } catch (error) {
-          console.error("Password profil tidak dapat didekripsi.", error);
-          return json({ error: "Password profil tidak dapat ditampilkan. Silakan masuk kembali." }, 500);
-        }
-      }
       return json({
         username: user.username,
         whatsapp: user.whatsapp,
         businessName: user.business_name,
         profileImage: user.profile_image,
-        password,
       });
     }
 
@@ -658,8 +606,8 @@ async function authApi(request, env, pathname) {
     if (hasBusinessName && (!businessName || businessName.length > 120)) {
       return json({ error: "Nama toko wajib diisi dan maksimal 120 karakter." }, 400);
     }
-    if (newPassword && (newPassword.length < 4 || newPassword.length > 12)) {
-      return json({ error: "Kata sandi baru harus berisi 4 sampai 12 karakter." }, 400);
+    if (newPassword && (newPassword.length < 12 || newPassword.length > 128)) {
+      return json({ error: "Kata sandi baru minimal 12 karakter dan maksimal 128 karakter." }, 400);
     }
     if (newPassword && !currentPassword) {
       return json({ error: "Password saat ini wajib diisi untuk mengganti password." }, 400);
@@ -684,19 +632,15 @@ async function authApi(request, env, pathname) {
       salt: user.password_salt,
       iterations: user.password_iterations,
     };
-    const encryptedPassword = newPassword
-      ? await encryptPassword(newPassword, env.AUTH_SESSION_SECRET)
-      : user.password_encrypted;
     const credentialsChanged = username !== user.username || Boolean(newPassword);
     const sessionVersion = Number(user.session_version) + (credentialsChanged ? 1 : 0);
     const result = await env.DB.prepare(
-      "UPDATE users SET username = ?, password_hash = ?, password_salt = ?, password_iterations = ?, password_encrypted = ?, profile_image = COALESCE(?, profile_image), session_version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
+      "UPDATE users SET username = ?, password_hash = ?, password_salt = ?, password_iterations = ?, profile_image = COALESCE(?, profile_image), session_version = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
     ).bind(
       username,
       nextPassword.hash,
       nextPassword.salt,
       nextPassword.iterations,
-      encryptedPassword,
       profileImage,
       sessionVersion,
       user.id
@@ -2557,7 +2501,7 @@ export default {
         message: error?.message || String(error),
         stack: error?.stack || null
       });
-      return json({ error: "Permintaan gagal diproses", detail: error?.message || "Kesalahan internal backend." }, 500);
+      return json({ error: "Permintaan gagal diproses", requestId: crypto.randomUUID() }, 500);
     }
   },
 };
