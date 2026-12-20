@@ -595,13 +595,6 @@ dialog h2 { margin: 0 0 18px; font-size: 20px; }
 #form-signup input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); }
 #form-signup input:focus { outline: 2px solid #b8d9c9; border-color: var(--green); }
 #form-signup .primary-button { margin-top: 12px; }
-#form-login-whatsapp { display: grid; gap: 9px; }
-#form-login-whatsapp label { margin-top: 5px; color: var(--ink); font-size: 13px; font-weight: 650; }
-#form-login-whatsapp input { width: 100%; min-height: 44px; padding: 0 12px; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); }
-#form-login-whatsapp input:focus { outline: 2px solid #b8d9c9; border-color: var(--green); }
-#form-login-whatsapp .secondary-button { margin-top: 0; }
-#bagian-kode-whatsapp:not([hidden]) { display: grid; gap: 9px; }
-#form-login-whatsapp .primary-button { margin-top: 4px; }
 .password-field { display: flex; align-items: center; gap: 8px; }
 .password-field button { min-height: 42px; padding: 0 10px; border: 1px solid var(--line); border-radius: 8px; background: #fff; color: var(--green); cursor: pointer; font-size: 12px; font-weight: 650; }
 #form-login .primary-button { margin-top: 12px; }
@@ -609,8 +602,18 @@ dialog h2 { margin: 0 0 18px; font-size: 20px; }
 .login-message:empty { display: none; }
 .login-message.error { color: var(--red); }
 .login-help { margin: 14px 0 0; color: var(--muted); font-size: 12px; line-height: 1.5; }
-.login-whatsapp-link { justify-self: start; margin: -1px 0 3px; font-size: 12px; }
 .login-guide-link { margin-top: 6px; }
+.login-support-link { justify-self: start; margin: -1px 0 3px; font-size: 12px; }
+.support-honeypot { position: absolute !important; left: -9999px !important; width: 1px !important; height: 1px !important; opacity: 0; }
+#form-lupa-kata-sandi { display: grid; gap: 9px; }
+#form-lupa-kata-sandi label { margin-top: 5px; color: var(--ink); font-size: 13px; font-weight: 650; }
+#form-lupa-kata-sandi input,
+#form-lupa-kata-sandi textarea { width: 100%; border: 1px solid var(--line); border-radius: 9px; color: var(--ink); font: inherit; }
+#form-lupa-kata-sandi input { min-height: 44px; padding: 0 12px; }
+#form-lupa-kata-sandi textarea { padding: 10px 12px; resize: vertical; }
+#form-lupa-kata-sandi input:focus,
+#form-lupa-kata-sandi textarea:focus { outline: 2px solid #b8d9c9; border-color: var(--green); }
+#form-lupa-kata-sandi .primary-button { margin-top: 12px; }
 .login-field-help { display: block; margin: -7px 0 10px; color: var(--muted); font-size: 11px; line-height: 1.45; }
 .login-howto-card { width: min(620px, 100%); }
 .login-howto-card h2 { margin: 20px 0 8px; font-size: 17px; }
