@@ -8,8 +8,6 @@ const PASSWORD_HASH_ITERATIONS = 100_000;
 const WHATSAPP_LOGIN_CODE_SECONDS = 10 * 60;
 const WHATSAPP_LOGIN_MAX_ATTEMPTS = 5;
 const WHATSAPP_LOGIN_RATE_WINDOW_MS = 15 * 60 * 1000;
-const PASSWORD_LOGIN_MAX_ATTEMPTS = 5;
-const PASSWORD_LOGIN_WINDOW_SECONDS = 15 * 60;
 const AUTH_SETUP_MESSAGE = "Autentikasi belum siap. Administrator perlu mengatur AUTH_SESSION_SECRET dan menerapkan migrasi D1 terbaru.";
 const textEncoder = new TextEncoder();
 const USER_SELECT = `SELECT
@@ -46,8 +44,8 @@ function bootstrapCredentialsConfigured(env) {
     && env.KASIR_USERNAME.length > 0
     && env.KASIR_USERNAME.length <= 128
     && typeof env.KASIR_PASSWORD === "string"
-    && env.KASIR_PASSWORD.length >= 12
-    && env.KASIR_PASSWORD.length <= 256
+    && env.KASIR_PASSWORD.length >= 6
+    && env.KASIR_PASSWORD.length <= 12
     && sessionSecretConfigured(env);
 }
 
@@ -452,9 +450,9 @@ async function authApi(request, env, pathname) {
       || !username || username.length > 128
       || !/^[+()\d\s.-]+$/.test(rawWhatsapp)
       || !/^[\d]{8,15}$/.test(whatsapp)
-      || password.length < 12 || password.length > 128
+      || password.length < 6 || password.length > 12
     ) {
-      return json({ error: "Periksa kembali nama usaha, nama pengguna, WhatsApp, dan kata sandi (minimal 12 karakter, maksimal 128)." }, 400);
+      return json({ error: "Periksa kembali nama usaha, nama pengguna, WhatsApp, dan kata sandi (6–12 karakter)." }, 400);
     }
 
     // Pemeriksaan awal memberi pesan ramah; indeks unik database tetap menjadi penjaga terakhir.
@@ -503,15 +501,6 @@ async function authApi(request, env, pathname) {
     if (username.length > 128 || password.length > 256 || !username || !password) {
       return json({ error: "Nama pengguna/usaha atau kata sandi salah." }, 401);
     }
-    const clientIp = request.headers.get("CF-Connecting-IP") || "unknown";
-    const loginAttemptKey = `${username.toLowerCase()}|${clientIp}`;
-    const recentAttempts = await env.DB.prepare(
-      "SELECT COUNT(*) AS count FROM login_attempts WHERE attempt_key = ? AND attempted_at >= datetime('now', ?)"
-    ).bind(loginAttemptKey, `-${PASSWORD_LOGIN_WINDOW_SECONDS} seconds`).first();
-    if (Number(recentAttempts?.count || 0) >= PASSWORD_LOGIN_MAX_ATTEMPTS) {
-      return json({ error: "Terlalu banyak percobaan masuk. Coba lagi setelah 15 menit." }, 429);
-    }
-
     let user = await env.DB.prepare(
       `${USER_SELECT} WHERE users.username = ? COLLATE NOCASE`
     ).bind(username).first();
@@ -538,15 +527,9 @@ async function authApi(request, env, pathname) {
       ? await verifyPassword(password, user)
       : await derivePasswordHash(password, new Uint8Array(16), PASSWORD_HASH_ITERATIONS);
     if (!user || Number(user.is_active) !== 1 || !passwordMatches) {
-      await env.DB.prepare(
-        "INSERT INTO login_attempts (attempt_key, attempted_at) VALUES (?, datetime('now'))"
-      ).bind(loginAttemptKey).run();
       return json({ error: "Nama pengguna/usaha atau kata sandi salah." }, 401);
     }
 
-    await env.DB.prepare(
-      "DELETE FROM login_attempts WHERE attempt_key = ?"
-    ).bind(loginAttemptKey).run();
     const token = await createSessionToken(env.AUTH_SESSION_SECRET, user.id, user.session_version);
     return json({ success: true }, 200, cookieHeaders(request, token, AUTH_SESSION_SECONDS));
   }
@@ -606,8 +589,8 @@ async function authApi(request, env, pathname) {
     if (hasBusinessName && (!businessName || businessName.length > 120)) {
       return json({ error: "Nama toko wajib diisi dan maksimal 120 karakter." }, 400);
     }
-    if (newPassword && (newPassword.length < 12 || newPassword.length > 128)) {
-      return json({ error: "Kata sandi baru minimal 12 karakter dan maksimal 128 karakter." }, 400);
+    if (newPassword && (newPassword.length < 6 || newPassword.length > 12)) {
+      return json({ error: "Kata sandi baru harus 6 sampai 12 karakter." }, 400);
     }
     if (newPassword && !currentPassword) {
       return json({ error: "Password saat ini wajib diisi untuk mengganti password." }, 400);
