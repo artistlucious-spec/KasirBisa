@@ -1,4 +1,4 @@
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzvqgo_0uJCw7a3hhvfq91XNpMfEh8NFvcO-INIQXJ1pu485Uzeq4RlfpPcGMjgSVBZcQ/exec";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbzoRRPAv5HrV3WKolYSpBlwzfrXbboOUGbI78zFW3t3rNo3HqWniRCTY0dD_1uG6-Uu_A/exec";
 
 const form = document.getElementById("form-lupa-kata-sandi");
 const status = document.getElementById("pesan-bantuan-status");
